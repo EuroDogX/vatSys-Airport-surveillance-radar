@@ -1,0 +1,285 @@
+// Traffic.cs — the aircraft shown on the chart.
+//
+// The data comes straight from vatSys, so the picture matches the ASD:
+//
+//     RadarTrack.LatLong          current position
+//     RadarTrack.Heading          track angle (true)
+//     RadarTrack.GroundSpeed      knots
+//     RadarTrack.CorrectedAltitude, VerticalSpeed, OnGround, Coasting
+//     RadarTrack.PositionHistory  the history trail (vatSys keeps the last ~10 points)
+//     RadarTrack.CoupledFDR       the flight plan, for the callsign
+//     RadarTrack.ActualAircraft   the network pilot, for the callsign and the transponder code
+//
+// vatSys calls IPlugin.OnRadarTrackUpdate for every track update, which can be on a background
+// thread, so the store is locked and hands out immutable snapshots to the painting code.
+//
+// The prediction line is vatSys' own velocity vector: the ASD draws min(MMI.VelocityVectors, 5)
+// one-minute segments of GroundSpeed/60 NM along RadarTrack.Heading (see ASDControlDX.PaintASDTrack).
+// The default here is the single one-minute segment that was asked for.
+
+using System;
+using System.Collections.Generic;
+using vatsys;
+
+namespace AirportRunwaysPlugin
+{
+    /// <summary>One point of the history trail.</summary>
+    internal sealed class TrackPoint
+    {
+        public Coordinate Position;
+        public DateTime TimestampUtc;
+        public double HeadingDeg;
+        public double GroundSpeedKt;
+    }
+
+    /// <summary>An immutable snapshot of one aircraft.</summary>
+    internal sealed class TrafficTarget
+    {
+        public string Key = string.Empty;
+        public string Callsign = string.Empty;
+        public Coordinate Position;
+        public double HeadingDeg;
+        public double GroundSpeedKt;
+        public double VerticalSpeedFpm;
+        public int AltitudeFt;
+        public bool OnGround;
+        public bool Coasting;
+        public DateTime UpdatedUtc;
+        public TrackPoint[] History = new TrackPoint[0];
+
+        // The three extra label cells, all from the coupled flight plan.
+        public string LandingRunway = string.Empty;
+        public string AircraftType = string.Empty;
+        public string WakeCategory = string.Empty;
+
+        /// <summary>Where this flight departed from, so the chart can tell "ours" from the rest.</summary>
+        public string DepartureAirport = string.Empty;
+
+        /// <summary>What to print next to the symbol: the callsign, or the transponder code.</summary>
+        public string Label
+        {
+            get { return string.IsNullOrEmpty(Callsign) ? Key : Callsign; }
+        }
+
+        public string LevelText
+        {
+            get { return TrafficStore.LevelText(AltitudeFt, OnGround); }
+        }
+
+        public string SpeedText
+        {
+            get { return Math.Round(GroundSpeedKt).ToString("0"); }
+        }
+
+        /// <summary>Distance flown in <paramref name="minutes"/> at the current ground speed.</summary>
+        public double PredictionNm(double minutes)
+        {
+            return TrafficStore.PredictionNm(GroundSpeedKt, minutes);
+        }
+
+        public override string ToString()
+        {
+            return Label + " " + LevelText + " " + Math.Round(GroundSpeedKt) + "kt";
+        }
+    }
+
+    internal static class TrafficStore
+    {
+        /// <summary>A track that has not been updated for this long is gone (coasted away or dropped).</summary>
+        internal const int TimeoutSeconds = 30;
+
+        /// <summary>Never keep more history than this, whatever vatSys hands over.</summary>
+        internal const int MaxHistoryPoints = 20;
+
+        private static readonly object Gate = new object();
+        private static readonly Dictionary<string, TrafficTarget> Targets =
+            new Dictionary<string, TrafficTarget>(StringComparer.OrdinalIgnoreCase);
+
+        internal static int Count
+        {
+            get
+            {
+                lock (Gate)
+                {
+                    return Targets.Count;
+                }
+            }
+        }
+
+        /// <summary>Maps one of vatSys' radar tracks and publishes it.</summary>
+        internal static void Update(RDP.RadarTrack track)
+        {
+            if (track == null) return;
+
+            try
+            {
+                var target = new TrafficTarget();
+
+                target.Position = track.LatLong;
+                if (target.Position == null) return;
+
+                target.HeadingDeg = track.Heading;
+                target.GroundSpeedKt = track.GroundSpeed;
+                target.VerticalSpeedFpm = track.VerticalSpeed;
+                target.AltitudeFt = track.CorrectedAltitude;
+                target.OnGround = track.OnGround;
+                target.Coasting = track.Coasting;
+                target.UpdatedUtc = DateTime.UtcNow;
+
+                string callsign = null;
+
+                if (track.CoupledFDR != null)
+                {
+                    callsign = track.CoupledFDR.Callsign;
+                    target.LandingRunway = RunwayOf(track.CoupledFDR);
+                    target.AircraftType = track.CoupledFDR.AircraftType ?? string.Empty;
+                    target.WakeCategory = track.CoupledFDR.AircraftWake ?? string.Empty;
+                    target.DepartureAirport = track.CoupledFDR.DepAirport ?? string.Empty;
+                }
+
+                if (string.IsNullOrEmpty(callsign) && track.ActualAircraft != null) callsign = track.ActualAircraft.Callsign;
+
+                target.Callsign = callsign ?? string.Empty;
+                target.Key = Identify(track, callsign);
+                target.History = ReadHistory(track);
+
+                Publish(target.Key, target);
+            }
+            catch (Exception ex)
+            {
+                AirportRunwaysPlugin.Log("could not read a radar track: " + AirportRunwaysPlugin.Describe(ex));
+            }
+        }
+
+        /// <summary>
+        /// The runway this flight is using: the landing runway when the flight plan has one (which is
+        /// what an inbound aircraft shows), otherwise the departure runway so an outbound label is not
+        /// blank. vatSys' own FDR.RunwayString picks between the two by ATD; this prefers the arrival
+        /// runway outright, because that is the cell the label is specified with.
+        /// </summary>
+        internal static string RunwayOf(FDP2.FDR fdr)
+        {
+            if (fdr == null) return string.Empty;
+
+            try
+            {
+                if (fdr.ArrivalRunway != null && !string.IsNullOrEmpty(fdr.ArrivalRunway.Name))
+                    return fdr.ArrivalRunway.Name;
+
+                if (fdr.DepartureRunway != null && !string.IsNullOrEmpty(fdr.DepartureRunway.Name))
+                    return fdr.DepartureRunway.Name;
+            }
+            catch
+            {
+            }
+
+            return string.Empty;
+        }
+
+        /// <summary>The callsign, or the transponder code when the track has no flight plan.</summary>
+        internal static string Identify(RDP.RadarTrack track, string callsign)
+        {
+            if (!string.IsNullOrEmpty(callsign)) return callsign.Trim();
+
+            try
+            {
+                if (track.ActualAircraft != null && track.ActualAircraft.TransponderCode > 0)
+                    return track.ActualAircraft.TransponderCode.ToString("0000");
+            }
+            catch
+            {
+            }
+
+            return "????";
+        }
+
+        /// <summary>A copy of the track's history, oldest first.</summary>
+        internal static TrackPoint[] ReadHistory(RDP.RadarTrack track)
+        {
+            var points = new List<TrackPoint>();
+
+            try
+            {
+                foreach (RDP.RadarTrackHistory entry in track.PositionHistory)
+                {
+                    if (entry == null || entry.LatLong == null) continue;
+
+                    var point = new TrackPoint();
+                    point.Position = entry.LatLong;
+                    point.TimestampUtc = entry.Timestamp;
+                    point.HeadingDeg = entry.Heading;
+                    point.GroundSpeedKt = entry.Groundspeed;
+                    points.Add(point);
+                }
+            }
+            catch (Exception ex)
+            {
+                AirportRunwaysPlugin.Log("could not read the track history: " + AirportRunwaysPlugin.Describe(ex));
+            }
+
+            if (points.Count > MaxHistoryPoints) points.RemoveRange(0, points.Count - MaxHistoryPoints);
+            return points.ToArray();
+        }
+
+        /// <summary>Stores a snapshot. Painting only ever reads what is published here.</summary>
+        internal static void Publish(string key, TrafficTarget target)
+        {
+            if (string.IsNullOrEmpty(key) || target == null) return;
+
+            lock (Gate)
+            {
+                Targets[key] = target;
+            }
+        }
+
+        /// <summary>Every live target, oldest data pruned. Safe to call from the UI thread.</summary>
+        internal static List<TrafficTarget> Snapshot()
+        {
+            var copy = new List<TrafficTarget>();
+            DateTime cutoff = DateTime.UtcNow.AddSeconds(-TimeoutSeconds);
+
+            lock (Gate)
+            {
+                var dead = new List<string>();
+
+                foreach (KeyValuePair<string, TrafficTarget> entry in Targets)
+                {
+                    if (entry.Value == null || entry.Value.UpdatedUtc < cutoff)
+                    {
+                        dead.Add(entry.Key);
+                        continue;
+                    }
+
+                    copy.Add(entry.Value);
+                }
+
+                foreach (string key in dead) Targets.Remove(key);
+            }
+
+            return copy;
+        }
+
+        internal static void Clear()
+        {
+            lock (Gate)
+            {
+                Targets.Clear();
+            }
+        }
+
+        /// <summary>Distance covered in <paramref name="minutes"/>: vatSys' velocity vector maths.</summary>
+        internal static double PredictionNm(double groundSpeedKt, double minutes)
+        {
+            if (groundSpeedKt <= 0 || minutes <= 0) return 0;
+            return groundSpeedKt / 60.0 * minutes;
+        }
+
+        /// <summary>"GND", "FL350" or "5000ft".</summary>
+        internal static string LevelText(int altitudeFt, bool onGround)
+        {
+            if (onGround) return "GND";
+            if (altitudeFt >= 10000) return "FL" + Math.Round(altitudeFt / 100.0).ToString("000");
+            return altitudeFt.ToString("0") + "ft";
+        }
+    }
+}
