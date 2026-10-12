@@ -55,6 +55,14 @@ namespace AirportRunwaysPlugin
         /// <summary>Where this flight departed from, so the chart can tell "ours" from the rest.</summary>
         public string DepartureAirport = string.Empty;
 
+        /// <summary>Where it is going: a flight that lands back where it started is drawn in green.</summary>
+        public string ArrivalAirport = string.Empty;
+
+        /// <summary>
+        /// False when there is no flight plan coupled to the track, which the chart shows in orange.
+        /// </summary>
+        public bool HasFlightPlan;
+
         /// <summary>What to print next to the symbol: the callsign, or the transponder code.</summary>
         public string Label
         {
@@ -128,16 +136,33 @@ namespace AirportRunwaysPlugin
 
                 string callsign = null;
 
-                if (track.CoupledFDR != null)
+                if (track.CoupledFDR != null) callsign = track.CoupledFDR.Callsign;
+                if (string.IsNullOrEmpty(callsign) && track.ActualAircraft != null) callsign = track.ActualAircraft.Callsign;
+
+                // The plan is looked up by callsign rather than taken from the track: a track is not
+                // always coupled to its plan, and the chart has to know whether one exists at all.
+                FlightPlanInfo plan = FlightPlanStore.Find(callsign);
+
+                if (plan != null)
                 {
-                    callsign = track.CoupledFDR.Callsign;
-                    target.LandingRunway = RunwayOf(track.CoupledFDR);
-                    target.AircraftType = track.CoupledFDR.AircraftType ?? string.Empty;
-                    target.WakeCategory = track.CoupledFDR.AircraftWake ?? string.Empty;
-                    target.DepartureAirport = track.CoupledFDR.DepAirport ?? string.Empty;
+                    target.HasFlightPlan = true;
+                    target.LandingRunway = plan.Runway;
+                    target.AircraftType = plan.AircraftType;
+                    target.WakeCategory = plan.WakeCategory;
+                    target.DepartureAirport = plan.DepartureAirport;
+                    target.ArrivalAirport = plan.ArrivalAirport;
                 }
 
-                if (string.IsNullOrEmpty(callsign) && track.ActualAircraft != null) callsign = track.ActualAircraft.Callsign;
+                // A coupled plan is the same one, but it may know more than the list did.
+                if (track.CoupledFDR != null)
+                {
+                    target.HasFlightPlan = true;
+                    target.LandingRunway = RunwayOf(track.CoupledFDR);
+                    target.AircraftType = track.CoupledFDR.AircraftType ?? target.AircraftType;
+                    target.WakeCategory = track.CoupledFDR.AircraftWake ?? target.WakeCategory;
+                    target.DepartureAirport = track.CoupledFDR.DepAirport ?? target.DepartureAirport;
+                    target.ArrivalAirport = track.CoupledFDR.DesAirport ?? target.ArrivalAirport;
+                }
 
                 target.Callsign = callsign ?? string.Empty;
                 target.Key = Identify(track, callsign);
@@ -274,12 +299,12 @@ namespace AirportRunwaysPlugin
             return groundSpeedKt / 60.0 * minutes;
         }
 
-        /// <summary>"GND", "FL350" or "5000ft".</summary>
+        /// <summary>"GND", "FL350" or "5000" — the feet symbol is left off; the column is understood.</summary>
         internal static string LevelText(int altitudeFt, bool onGround)
         {
             if (onGround) return "GND";
             if (altitudeFt >= 10000) return "FL" + Math.Round(altitudeFt / 100.0).ToString("000");
-            return altitudeFt.ToString("0") + "ft";
+            return altitudeFt.ToString("0");
         }
     }
 }

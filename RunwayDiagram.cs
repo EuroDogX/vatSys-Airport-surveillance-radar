@@ -148,6 +148,9 @@ namespace AirportRunwaysPlugin
         private const double FitMarginPixels = 38.0;           // room for the threshold labels
         private const double MinimumRangeNm = 1.2;             // so the centreline extensions are visible
 
+        /// <summary>Width of the runway line, in pixels. Thin, and the same at every zoom level.</summary>
+        internal const float RunwayLinePixels = 1f;
+
         /// <summary>Kilometres in a nautical mile — the unit the menu asks in.</summary>
         internal const double KilometresPerNm = 1.852;
 
@@ -168,27 +171,46 @@ namespace AirportRunwaysPlugin
         private AirportInfo airport;
         private Coordinate centre;
         private double pixelsPerNm = 60;
+        private double rangeNm = 5.0;
         private float panX;
         private float panY;
         private bool dragging;
         private Point lastMouse;
         private double extensionKm = 10.0;
+        private bool extensionMarksVisible = true;
+        private double extensionMarkKm = 5.0;
+        private bool threshold4KmVisible = true;
+        private Color extensionMark = SystemColors.GrayText;
+        private Color threshold4Km = Color.Cyan;
+
+        /// <summary>How far from the threshold the extra mark is drawn, in kilometres.</summary>
+        internal const double Threshold4KmDistance = 4.0;
+
+        /// <summary>Every colour on the chart: the profile's own, unless the user overrides it.</summary>
+        private readonly ChartColours colours = new ChartColours();
 
         private Color background = SystemColors.Control;
-        private Color runwayFill = SystemColors.ControlText;
-        private Color accent = Color.Cyan;
+        private Color runwayFill = Color.White;
+        private Color extension = SystemColors.GrayText;
+        private Color ring = SystemColors.GrayText;
+        private Color ringLabel = SystemColors.GrayText;
+        private Color compass = SystemColors.GrayText;
         private Color dim = SystemColors.GrayText;
         private Color label = SystemColors.ControlText;
         private Color marker = Color.Yellow;
         private Color traffic = Color.Yellow;
 
         /// <summary>
-        /// Traffic whose flight plan says it departed from the airport on screen — "one of ours".
-        /// The profile's own blue (Identities.Announced) when it has one.
+        /// The four kinds of flight the chart tells apart by colour: inbound to this airport, one of our
+        /// own departures, a flight that lands back where it took off, and one with no flight plan.
         /// </summary>
+        private Color trafficArrival = Color.Cyan;
         private Color trafficLocal = Color.FromArgb(0, 0, 205);
+        private Color trafficRoundTrip = Color.FromArgb(60, 220, 60);
+        private Color trafficNoPlan = Color.FromArgb(255, 150, 40);
 
         private bool showTraffic = true;
+        private bool compassVisible = true;
         private bool showGround = true;
         private double vectorMinutes = 1.0;
         private int historyDots = 5;
@@ -197,6 +219,11 @@ namespace AirportRunwaysPlugin
 
         private bool ringsVisible = true;
         private double ringIntervalKm;
+        private int ringCount;
+        private int ringLabelCount = 1;
+
+        /// <summary>Where the first ring label spoke points; the rest follow it around the circle.</summary>
+        private double ringLabelOffset = 135.0;
 
         private readonly bool[] labelFields = new bool[]
         {
@@ -205,6 +232,24 @@ namespace AirportRunwaysPlugin
 
         /// <summary>Labels placed during the current paint: hit testing, dragging and leader lines.</summary>
         private readonly List<LabelBox> labels = new List<LabelBox>();
+
+        /// <summary>The ring labels drawn by the current paint, so overlaps can be avoided.</summary>
+        private readonly List<RectangleF> ringLabels = new List<RectangleF>();
+
+        /// <summary>The threshold designators drawn by the current paint, for the same reason.</summary>
+        private readonly List<RectangleF> endLabels = new List<RectangleF>();
+
+        /// <summary>The ring labels of the last paint pass (the self test reads these).</summary>
+        internal List<RectangleF> LastRingLabels
+        {
+            get { return ringLabels; }
+        }
+
+        /// <summary>The threshold designator boxes of the last paint pass.</summary>
+        internal List<RectangleF> LastEndLabels
+        {
+            get { return endLabels; }
+        }
 
         /// <summary>Where the user dragged a label to, in pixels from the aircraft symbol.</summary>
         private readonly Dictionary<string, PointF> labelOffsets =
@@ -220,7 +265,14 @@ namespace AirportRunwaysPlugin
             public RectangleF Box;
             public PointF Symbol;
             public Color Colour;
+
+            /// <summary>The first row cells, which is where the label's own corners sit.</summary>
+            public RectangleF CallsignCell;
+            public RectangleF RunwayCell;
         }
+
+        /// <summary>Radius of the circle drawn around each aircraft, in pixels.</summary>
+        internal const float SymbolRadius = 6f;
 
         /// <summary>The labels of the last paint pass (the self test reads these).</summary>
         internal List<LabelBox> LastLabels
@@ -301,7 +353,7 @@ namespace AirportRunwaysPlugin
                 case LabelField.Wake: return "Wake category";
                 case LabelField.Altitude: return "Altitude";
                 case LabelField.Speed: return "Speed";
-                default: return "Distance to threshold";
+                default: return "Distance";
             }
         }
 
@@ -365,6 +417,93 @@ namespace AirportRunwaysPlugin
             }
         }
 
+        /// <summary>How many rings to draw; 0 draws as many as fit in the window.</summary>
+        internal int RingCount
+        {
+            get { return ringCount; }
+            set
+            {
+                ringCount = value <= 0 ? 0 : Math.Min(MaximumRingCount, value);
+                Invalidate();
+            }
+        }
+
+        /// <summary>Hard ceiling on the rings drawn when the count is left on auto.</summary>
+        internal const int MaximumRingCount = 24;
+
+        /// <summary>How many spokes carry ring labels at most.</summary>
+        internal const int MaximumRingLabelCount = 4;
+
+        /// <summary>
+        /// How many of those spokes are used, 0 to 4. Each one carries the distance of every ring along
+        /// its own bearing.
+        /// </summary>
+        internal int RingLabelCount
+        {
+            get { return ringLabelCount; }
+            set
+            {
+                ringLabelCount = value <= 0 ? 0 : Math.Min(MaximumRingLabelCount, value);
+                Invalidate();
+            }
+        }
+
+        /// <summary>
+        /// Where the first of those spokes points. The spokes themselves are spread evenly around the
+        /// circle — 360 degrees divided by how many there are — so this one number turns the whole set.
+        /// </summary>
+        internal double RingLabelOffset
+        {
+            get { return ringLabelOffset; }
+            set
+            {
+                ringLabelOffset = NormaliseBearing(value);
+                Invalidate();
+            }
+        }
+
+        /// <summary>The screen bearing of ring label spoke <paramref name="index"/>: 0 is up.</summary>
+        internal double RingLabelBearing(int index)
+        {
+            double step = 360.0 / Math.Max(1, ringLabelCount);
+            return NormaliseBearing(ringLabelOffset + index * step);
+        }
+
+        private static double NormaliseBearing(double degrees)
+        {
+            double normalised = degrees % 360.0;
+            if (normalised < 0) normalised += 360.0;
+            return normalised;
+        }
+
+        /// <summary>
+        /// How far out the rings reach, in kilometres: all the way to the farthest corner of the window,
+        /// so they fill it instead of stopping at the shortest side.
+        /// </summary>
+        internal double RingLimitKm()
+        {
+            if (pixelsPerNm <= 0 || Width <= 0 || Height <= 0) return 0;
+
+            PointF anchor = AirportCentrePixel();
+
+            double farthest = 0;
+            double[] xs = new double[] { 0, Width };
+            double[] ys = new double[] { 0, Height };
+
+            foreach (double x in xs)
+            {
+                foreach (double y in ys)
+                {
+                    double dx = x - anchor.X;
+                    double dy = y - anchor.Y;
+                    double distance = Math.Sqrt(dx * dx + dy * dy);
+                    if (distance > farthest) farthest = distance;
+                }
+            }
+
+            return farthest / pixelsPerNm * KilometresPerNm;
+        }
+
         /// <summary>
         /// The radii of the rings in kilometres, innermost first. They are measured from the middle of
         /// the runway system, so panning the chart does not move them off the airport.
@@ -377,8 +516,18 @@ namespace AirportRunwaysPlugin
             double rangeKm = RangeNm * KilometresPerNm;
             if (rangeKm <= 0.1) return radii;
 
+            // The spacing follows the view, the reach follows the window: the rings keep the look they
+            // had, but they no longer stop at the shorter side of it.
             double step = ringIntervalKm > 0 ? ringIntervalKm : NiceKilometres(rangeKm / 3.0);
-            for (double radius = step; radius <= rangeKm * 1.02; radius += step) radii.Add(radius);
+            double limit = Math.Max(rangeKm, RingLimitKm());
+
+            for (double radius = step; radius <= limit; radius += step)
+            {
+                radii.Add(radius);
+
+                if (ringCount > 0 && radii.Count >= ringCount) break;
+                if (ringCount <= 0 && radii.Count >= MaximumRingCount) break;   // auto: keep it sane
+            }
 
             return radii;
         }
@@ -436,33 +585,159 @@ namespace AirportRunwaysPlugin
             set { extensionKm = Math.Max(0, Math.Min(100, value)); Invalidate(); }
         }
 
+        /// <summary>Whether the marks along the extensions are drawn.</summary>
+        internal bool ExtensionMarksVisible
+        {
+            get { return extensionMarksVisible; }
+            set { extensionMarksVisible = value; Invalidate(); }
+        }
+
+        /// <summary>How far apart those marks are, in kilometres.</summary>
+        internal double ExtensionMarkKm
+        {
+            get { return extensionMarkKm; }
+            set { extensionMarkKm = value <= 0 ? 0 : Math.Max(0.1, Math.Min(50, value)); Invalidate(); }
+        }
+
+        /// <summary>
+        /// The one extra line at <see cref="Threshold4KmDistance"/> kilometres from every threshold: on
+        /// or off, nothing else to set.
+        /// </summary>
+        internal bool Threshold4KmVisible
+        {
+            get { return threshold4KmVisible; }
+            set { threshold4KmVisible = value; Invalidate(); }
+        }
+
+        /// <summary>Where that line falls on one extension, in screen coordinates.</summary>
+        internal PointF Threshold4KmPoint(PhysicalRunway runway, bool fromFirstEnd)
+        {
+            return ExtensionMarkPoint(runway, fromFirstEnd, Threshold4KmDistance);
+        }
+
+        /// <summary>
+        /// Where the marks on one extension fall, in kilometres from the threshold: one every
+        /// <see cref="ExtensionMarkKm"/>, so how many there are follows from the interval and the length
+        /// of the extension.
+        /// </summary>
+        internal List<double> ExtensionMarkDistancesKm()
+        {
+            var marks = new List<double>();
+            if (!extensionMarksVisible || extensionMarkKm <= 0 || extensionKm <= 0) return marks;
+
+            for (double at = extensionMarkKm; at <= extensionKm + 1e-9; at += extensionMarkKm)
+            {
+                marks.Add(at);
+
+                // A pathological interval must not spin here.
+                if (marks.Count > 200) break;
+            }
+
+            return marks;
+        }
+
+        /// <summary>Where one of those marks sits, in screen coordinates.</summary>
+        internal PointF ExtensionMarkPoint(PhysicalRunway runway, bool fromFirstEnd, double kilometres)
+        {
+            if (runway == null) return PointF.Empty;
+
+            PointF start = Project(fromFirstEnd ? runway.First.Position : runway.Second.Position);
+            double bearing = fromFirstEnd ? runway.ReciprocalHeadingDeg : runway.TrueHeadingDeg;
+
+            PointF offset = DiagramGeometry.ScreenOffset(bearing, KilometresToNm(kilometres), pixelsPerNm,
+                rotationDegrees);
+
+            return new PointF(start.X + offset.X, start.Y + offset.Y);
+        }
+
         internal static double KilometresToNm(double kilometres)
         {
             return kilometres / 1.852;
         }
 
-        /// <summary>Radius of the visible area in nautical miles.</summary>
+        /// <summary>
+        /// Radius of the visible area in nautical miles. It is remembered rather than derived from the
+        /// scale, so that the wheel and the Range menu always move by the amount they asked for — the
+        /// fit margin would otherwise make the range read back slightly larger than it was set.
+        /// </summary>
         internal double RangeNm
         {
-            get
-            {
-                double half = Math.Min(Width, Height) / 2.0;
-                return pixelsPerNm <= 0 ? 0 : half / pixelsPerNm;
-            }
+            get { return rangeNm; }
+        }
+
+        /// <summary>Sets the scale for the remembered range; the range itself does not move.</summary>
+        private void ApplyRangeToScale()
+        {
+            pixelsPerNm = DiagramGeometry.FitPixelsPerNm(rangeNm, Size, FitMarginPixels);
+        }
+
+        /// <summary>The colours the chart is drawn with: the profile's own, plus any user overrides.</summary>
+        internal ChartColours Palette
+        {
+            get { return colours; }
+        }
+
+        /// <summary>Picks up every colour from the palette, so a change shows on the next paint.</summary>
+        internal void UsePalette()
+        {
+            background = colours.Get(ChartColours.Background);
+            runwayFill = colours.Get(ChartColours.Runway);
+            extension = colours.Get(ChartColours.ExtensionLine);
+            extensionMark = colours.Get(ChartColours.ExtensionMark);
+            threshold4Km = colours.Get(ChartColours.Threshold4Km);
+            ring = colours.Get(ChartColours.DistanceRing);
+            ringLabel = colours.Get(ChartColours.RingNumber);
+            compass = colours.Get(ChartColours.Compass);
+            marker = colours.Get(ChartColours.CentreMarker);
+            label = colours.Get(ChartColours.RunwayNumber);
+            traffic = colours.Get(ChartColours.Traffic);
+            trafficArrival = colours.Get(ChartColours.TrafficArrival);
+            trafficLocal = colours.Get(ChartColours.TrafficLocal);
+            trafficRoundTrip = colours.Get(ChartColours.TrafficRoundTrip);
+            trafficNoPlan = colours.Get(ChartColours.TrafficNoPlan);
+
+            dim = compass;
+
+            BackColor = background;
+            ForeColor = label;
+            Invalidate();
         }
 
         /// <summary>vatSys' window background for the chart, and the profile colours for the drawing.</summary>
         internal void ApplyTheme()
         {
-            SetPalette(
-                ThemeColour(Colours.Identities.WindowBackground, SystemColors.Control),
-                ThemeColour(Colours.Identities.InteractiveText, SystemColors.ControlText),
-                ThemeColour(Colours.Identities.HighlightedText, Color.Cyan),
-                ThemeColour(Colours.Identities.NonInteractiveText, SystemColors.GrayText),
-                ThemeColour(Colours.Identities.InteractiveText, SystemColors.ControlText),
-                ThemeColour(Colours.Identities.WindowWarning, Color.Yellow),
-                ThemeColour(Colours.Identities.WindowWarning, Color.Yellow),
-                ThemeColour(Colours.Identities.Announced, Color.FromArgb(0, 0, 205)));
+            Color grey = ThemeColour(Colours.Identities.NonInteractiveText, SystemColors.GrayText);
+            Color brightGrey = Brighten(grey, BrightnessBoost);
+            Color warning = ThemeColour(Colours.Identities.WindowWarning, Color.Yellow);
+
+            // The background goes towards black: the profile's window grey is far too close to the
+            // brightened foreground colours, so the chart gets a dark canvas to draw on, as the ASD does.
+            colours.SetThemed(ChartColours.Background,
+                Darken(ThemeColour(Colours.Identities.WindowBackground, SystemColors.Control), BackgroundDarkening));
+
+            // The runways are always bright white: they are the one thing on the chart that must never be
+            // mistaken for anything else.
+            colours.SetThemed(ChartColours.Runway, Color.White);
+
+            colours.SetThemed(ChartColours.ExtensionLine, brightGrey);
+            colours.SetThemed(ChartColours.ExtensionMark, brightGrey);
+            colours.SetThemed(ChartColours.Threshold4Km,
+                Brighten(ThemeColour(Colours.Identities.HighlightedText, Color.Cyan), BrightnessBoost));
+            colours.SetThemed(ChartColours.DistanceRing, Brighten(brightGrey, RingBrightnessBoost));
+            colours.SetThemed(ChartColours.RingNumber, Brighten(brightGrey, RingBrightnessBoost));
+            colours.SetThemed(ChartColours.Compass, brightGrey);
+            colours.SetThemed(ChartColours.CentreMarker, Brighten(warning, BrightnessBoost));
+            colours.SetThemed(ChartColours.RunwayNumber,
+                Brighten(ThemeColour(Colours.Identities.InteractiveText, SystemColors.ControlText), BrightnessBoost));
+            colours.SetThemed(ChartColours.Traffic, Brighten(warning, BrightnessBoost));
+            colours.SetThemed(ChartColours.TrafficArrival,
+                Brighten(ThemeColour(Colours.Identities.HighlightedText, Color.Cyan), BrightnessBoost));
+            colours.SetThemed(ChartColours.TrafficLocal,
+                Brighten(ThemeColour(Colours.Identities.Announced, Color.FromArgb(0, 0, 205)), BrightnessBoost));
+            colours.SetThemed(ChartColours.TrafficRoundTrip, DefaultRoundTrip);
+            colours.SetThemed(ChartColours.TrafficNoPlan, DefaultNoPlan);
+
+            UsePalette();
 
             // vatSys' own display settings, so the chart starts out looking like the ASD.
             VectorMinutes = DefaultVectorMinutes();
@@ -470,42 +745,162 @@ namespace AirportRunwaysPlugin
         }
 
         /// <summary>
-        /// The palette, in one place. Used by ApplyTheme and by the self test, which feeds in the
-        /// colours of the profile's Colours.xml so its preview looks like the real window (outside
-        /// vatSys, Colours.GetColour has no profile and answers ControlDark for everything).
+        /// The palette, in one place. Used by the self test, which feeds in the colours of the profile's
+        /// Colours.xml so its preview looks like the real window (outside vatSys, Colours.GetColour has
+        /// no profile and answers ControlDark for everything).
+        ///
+        /// The foreground colours are lifted towards white on the way in: the profile's own colours are
+        /// tuned for the thin lines of the ASD, and on a filled runway chart they read too dark.
         /// </summary>
         internal void SetPalette(Color backgroundColour, Color runwayColour, Color accentColour,
             Color dimColour, Color labelColour, Color markerColour, Color trafficColour, Color localTrafficColour)
         {
-            background = backgroundColour;
-            runwayFill = runwayColour;
-            accent = accentColour;
-            dim = dimColour;
-            label = labelColour;
-            marker = markerColour;
-            traffic = trafficColour;
-            trafficLocal = localTrafficColour;
+            Color grey = Brighten(dimColour, BrightnessBoost);
 
-            BackColor = background;
-            ForeColor = label;
-            Invalidate();
+            colours.SetThemed(ChartColours.Background, Darken(backgroundColour, BackgroundDarkening));
+            colours.SetThemed(ChartColours.Runway, Color.White);
+            colours.SetThemed(ChartColours.ExtensionLine, grey);
+            colours.SetThemed(ChartColours.ExtensionMark, grey);
+            colours.SetThemed(ChartColours.Threshold4Km, Color.Cyan);
+            colours.SetThemed(ChartColours.DistanceRing, Brighten(grey, RingBrightnessBoost));
+            colours.SetThemed(ChartColours.RingNumber, Brighten(grey, RingBrightnessBoost));
+            colours.SetThemed(ChartColours.Compass, grey);
+            colours.SetThemed(ChartColours.CentreMarker, Brighten(markerColour, BrightnessBoost));
+            colours.SetThemed(ChartColours.RunwayNumber, Brighten(labelColour, BrightnessBoost));
+            colours.SetThemed(ChartColours.Traffic, Brighten(trafficColour, BrightnessBoost));
+            colours.SetThemed(ChartColours.TrafficArrival, Color.Cyan);
+            colours.SetThemed(ChartColours.TrafficLocal, Brighten(localTrafficColour, BrightnessBoost));
+            colours.SetThemed(ChartColours.TrafficRoundTrip, DefaultRoundTrip);
+            colours.SetThemed(ChartColours.TrafficNoPlan, DefaultNoPlan);
+
+            UsePalette();
+        }
+
+        /// <summary>Green for a flight that lands back where it took off, orange for one with no plan.</summary>
+        internal static readonly Color DefaultRoundTrip = Color.FromArgb(60, 220, 60);
+        internal static readonly Color DefaultNoPlan = Color.FromArgb(255, 150, 40);
+
+        /// <summary>How far the drawing colours are lifted towards white.</summary>
+        internal const double BrightnessBoost = 0.35;
+
+        /// <summary>The distance rings and their labels are lifted a little further than the rest.</summary>
+        internal const double RingBrightnessBoost = 0.3;
+
+        /// <summary>How far the chart background is pushed towards black.</summary>
+        internal const double BackgroundDarkening = 0.62;
+
+        /// <summary>
+        /// Lifts a colour towards white by <paramref name="amount"/> (0 keeps it, 1 makes it white)
+        /// without changing its hue.
+        /// </summary>
+        internal static Color Brighten(Color colour, double amount)
+        {
+            if (amount <= 0) return colour;
+            if (amount > 1) amount = 1;
+
+            return Color.FromArgb(
+                colour.A,
+                Shift(colour.R, amount, true),
+                Shift(colour.G, amount, true),
+                Shift(colour.B, amount, true));
+        }
+
+        /// <summary>Pushes a colour towards black by <paramref name="amount"/> (1 makes it black).</summary>
+        internal static Color Darken(Color colour, double amount)
+        {
+            if (amount <= 0) return colour;
+            if (amount > 1) amount = 1;
+
+            return Color.FromArgb(
+                colour.A,
+                Shift(colour.R, amount, false),
+                Shift(colour.G, amount, false),
+                Shift(colour.B, amount, false));
+        }
+
+        private static int Shift(int channel, double amount, bool towardsWhite)
+        {
+            double shifted = towardsWhite
+                ? channel + (255 - channel) * amount
+                : channel * (1.0 - amount);
+
+            if (shifted > 255) shifted = 255;
+            if (shifted < 0) shifted = 0;
+            return (int)Math.Round(shifted);
+        }
+
+        /// <summary>The colour aircraft are drawn in when they did not depart from this airport.</summary>
+        internal Color TrafficColour
+        {
+            get { return traffic; }
+        }
+
+        /// <summary>The colour the runway lines are drawn in.</summary>
+        internal Color RunwayColour
+        {
+            get { return runwayFill; }
+        }
+
+        /// <summary>The colour for the flights that departed from the airport on screen.</summary>
+        internal Color LocalTrafficColour
+        {
+            get { return trafficLocal; }
+        }
+
+        /// <summary>The colour for the flights inbound to the airport on screen.</summary>
+        internal Color ArrivalTrafficColour
+        {
+            get { return trafficArrival; }
+        }
+
+        /// <summary>The colour for a flight that lands back where it took off.</summary>
+        internal Color RoundTripColour
+        {
+            get { return trafficRoundTrip; }
+        }
+
+        /// <summary>The colour for a track with no flight plan at all.</summary>
+        internal Color NoPlanColour
+        {
+            get { return trafficNoPlan; }
         }
 
         /// <summary>
-        /// The colour of one aircraft: blue when its flight plan departed from the airport on screen,
-        /// yellow otherwise. A coasting track is drawn dimmer, whichever colour it is.
+        /// The colour of one aircraft.
+        ///
+        /// Orange when there is no flight plan at all, green when the flight lands back where it took
+        /// off (a local detail), blue when it departed from the airport on screen, cyan when it is
+        /// inbound to it, and yellow for everything else. A coasting track is dimmed whichever colour
+        /// it is.
         /// </summary>
+        internal Color BaseTrafficColour(TrafficTarget target)
+        {
+            if (target == null) return traffic;
+
+            if (!target.HasFlightPlan) return trafficNoPlan;
+
+            string from = target.DepartureAirport ?? string.Empty;
+            string to = target.ArrivalAirport ?? string.Empty;
+
+            // A flight that lands back where it took off is a local one, whether or not that is here.
+            if (from.Length > 0 && string.Equals(from, to, StringComparison.OrdinalIgnoreCase))
+                return trafficRoundTrip;
+
+            if (airport == null) return traffic;
+
+            if (from.Length > 0 && string.Equals(from, airport.Icao, StringComparison.OrdinalIgnoreCase))
+                return trafficLocal;
+
+            if (to.Length > 0 && string.Equals(to, airport.Icao, StringComparison.OrdinalIgnoreCase))
+                return trafficArrival;
+
+            return traffic;
+        }
+
+        /// <summary>As above, with the dimming the ASD applies to a coasting track.</summary>
         internal Color TargetColour(TrafficTarget target)
         {
-            Color colour = traffic;
-
-            if (target != null && airport != null
-                && !string.IsNullOrEmpty(target.DepartureAirport)
-                && string.Equals(target.DepartureAirport, airport.Icao, StringComparison.OrdinalIgnoreCase))
-            {
-                colour = trafficLocal;
-            }
-
+            Color colour = BaseTrafficColour(target);
             return target != null && target.Coasting ? Color.FromArgb(150, colour) : colour;
         }
 
@@ -617,6 +1012,13 @@ namespace AirportRunwaysPlugin
             set { showTraffic = value; Invalidate(); }
         }
 
+        /// <summary>The four cardinal letters round the edge of the window, on or off.</summary>
+        internal bool ShowCompass
+        {
+            get { return compassVisible; }
+            set { compassVisible = value; Invalidate(); }
+        }
+
         /// <summary>
         /// Length of the prediction line in minutes. Whole minutes are drawn as one segment each, the
         /// way vatSys draws its velocity vector; the menu can ask for halves, which add a short segment.
@@ -666,8 +1068,8 @@ namespace AirportRunwaysPlugin
 
             if (airport == null || centre == null) return;
 
-            double radius = Math.Max(MinimumRangeNm, airport.RadiusToFurthestThresholdNm());
-            pixelsPerNm = DiagramGeometry.FitPixelsPerNm(radius, Size, FitMarginPixels);
+            rangeNm = Math.Max(MinimumRangeNm, airport.RadiusToFurthestThresholdNm());
+            ApplyRangeToScale();
 
             OnViewChanged();
             Invalidate();
@@ -680,7 +1082,9 @@ namespace AirportRunwaysPlugin
 
             panX = 0;
             panY = 0;
-            pixelsPerNm = DiagramGeometry.FitPixelsPerNm(nm, Size, FitMarginPixels);
+
+            rangeNm = Math.Max(0.05, Math.Min(500, nm));
+            ApplyRangeToScale();
 
             OnViewChanged();
             Invalidate();
@@ -704,6 +1108,9 @@ namespace AirportRunwaysPlugin
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
+
+            // The range is what the user picked; resizing changes the scale, not the range.
+            ApplyRangeToScale();
             Invalidate();
         }
 
@@ -711,14 +1118,37 @@ namespace AirportRunwaysPlugin
         {
             base.OnMouseWheel(e);
 
-            double factor = e.Delta > 0 ? 1.2 : 1.0 / 1.2;
-            double range = RangeNm / factor;                       // zoom in when the wheel goes up
-            if (range < 0.2) range = 0.2;
-            if (range > 100) range = 100;
+            SetRange(NextZoom(rangeNm, e.Delta > 0));
+        }
 
-            pixelsPerNm = DiagramGeometry.FitPixelsPerNm(range, Size, FitMarginPixels);
-            OnViewChanged();
-            Invalidate();
+        /// <summary>
+        /// The ranges the wheel steps through. One notch is always one entry on this ladder, so the
+        /// zoom is predictable instead of drifting with the current range.
+        /// </summary>
+        internal static readonly double[] ZoomSteps = new double[]
+        {
+            0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5, 7.5, 10, 15, 20, 30, 50, 75, 100
+        };
+
+        /// <summary>The next range up or down the ladder from <paramref name="rangeNm"/>.</summary>
+        internal static double NextZoom(double rangeNm, bool closer)
+        {
+            if (closer)
+            {
+                for (int i = ZoomSteps.Length - 1; i >= 0; i--)
+                {
+                    if (ZoomSteps[i] < rangeNm - 1e-9) return ZoomSteps[i];
+                }
+
+                return ZoomSteps[0];
+            }
+
+            for (int i = 0; i < ZoomSteps.Length; i++)
+            {
+                if (ZoomSteps[i] > rangeNm + 1e-9) return ZoomSteps[i];
+            }
+
+            return ZoomSteps[ZoomSteps.Length - 1];
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -830,28 +1260,28 @@ namespace AirportRunwaysPlugin
 
             {
                 DrawRings(g, smallFont);
-                DrawCompass(g, font);
+                if (compassVisible) DrawCompass(g, font);
 
                 if (airport == null || centre == null)
                 {
-                    DrawCentred(g, font, "Select an airport", dim);
+                    DrawCentred(g, font, "Select an airport", compass);
                     return;
                 }
 
                 foreach (PhysicalRunway runway in airport.Runways) DrawRunway(g, runway);
-                foreach (PhysicalRunway runway in airport.Runways) DrawRunwayLabels(g, runway, font);
+                DrawAllRunwayLabels(g, font);
 
                 if (showTraffic) DrawTraffic(g, font, smallFont);
 
                 DrawCentreMarker(g);
-                DrawCaption(g, font, smallFont);
-                DrawScaleBar(g, smallFont);
             }
         }
         // ------------------------------------------------------------------ parts
 
         private void DrawRings(Graphics g, Font font)
         {
+            ringLabels.Clear();
+
             List<double> radii = RingRadiiKm();
             if (radii.Count == 0) return;
 
@@ -859,10 +1289,11 @@ namespace AirportRunwaysPlugin
             // the chart is panned.
             PointF anchor = AirportCentrePixel();
 
-            using (var pen = new Pen(Color.FromArgb(90, dim)))
-            using (var brush = new SolidBrush(dim))
+            // The rings are a shade brighter than the rest of the secondary furniture: they carry the
+            // distances, so they have to be readable against the dark canvas.
+            using (var pen = new Pen(Color.FromArgb(190, ring), 1f))
             {
-                pen.DashStyle = DashStyle.Dot;
+                pen.DashStyle = DashStyle.Dash;
 
                 foreach (double radiusKm in radii)
                 {
@@ -870,14 +1301,72 @@ namespace AirportRunwaysPlugin
                     if (pixels < 2f) continue;
 
                     g.DrawEllipse(pen, anchor.X - pixels, anchor.Y - pixels, pixels * 2, pixels * 2);
-
-                    // Labels sit on the 135 degree spoke: the caption is top left, the scale bar bottom
-                    // left, so the bottom right stays free.
-                    float diagonal = pixels * 0.70710678f;
-                    g.DrawString(FormatKilometres(radiusKm), font, brush,
-                        anchor.X + diagonal + 2, anchor.Y + diagonal - font.Height / 2f);
                 }
             }
+
+            // The distance of each ring is written out along as many spokes as the menu asks for, each
+            // spoke at its own bearing. With a small spacing the labels would print on top of each
+            // other, so one that would land on a label already drawn is left out; the rings themselves
+            // are always drawn.
+            using (var brush = new SolidBrush(ringLabel))
+            using (var format = new StringFormat())
+            {
+                format.Alignment = StringAlignment.Center;
+                format.LineAlignment = StringAlignment.Center;
+
+                for (int spoke = 0; spoke < ringLabelCount && spoke < MaximumRingLabelCount; spoke++)
+                {
+                    double bearing = RingLabelBearing(spoke);
+
+                    foreach (double radiusKm in radii)
+                    {
+                        float pixels = (float)(KilometresToNm(radiusKm) * pixelsPerNm);
+                        if (pixels < 2f) continue;
+
+                        string text = FormatRingLabel(radiusKm);
+                        SizeF size = g.MeasureString(text, font);
+
+                        PointF offset = ScreenOffsetPixels(bearing, pixels + 3.0);
+                        var middle = new PointF(anchor.X + offset.X, anchor.Y + offset.Y);
+                        var at = new RectangleF(
+                            middle.X - size.Width / 2f,
+                            middle.Y - size.Height / 2f,
+                            size.Width,
+                            size.Height);
+
+                        if (OverlapsAnyLabel(ringLabels, at)) continue;
+
+                        // Nothing is gained by listing a label that is off the edge of the window.
+                        if (at.Right < 0 || at.Bottom < 0 || at.Left > Width || at.Top > Height) continue;
+
+                        ringLabels.Add(at);
+                        g.DrawString(text, font, brush, middle.X, middle.Y, format);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// Offset in pixels for a bearing measured on the screen: 0 is straight up and it grows
+        /// clockwise, so 90 is to the right and 180 straight down.
+        /// </summary>
+        internal static PointF ScreenOffsetPixels(double screenBearing, double pixels)
+        {
+            return DiagramGeometry.ScreenOffset(screenBearing, pixels, 1.0, 0.0);
+        }
+
+        /// <summary>True when a rectangle would land on one of the rectangles already placed.</summary>
+        internal static bool OverlapsAnyLabel(List<RectangleF> placed, RectangleF candidate)
+        {
+            if (placed == null) return false;
+
+            foreach (RectangleF box in placed)
+            {
+                RectangleF hit = RectangleF.Intersect(box, candidate);
+                if (hit.Width > 0 && hit.Height > 0) return true;
+            }
+
+            return false;
         }
 
         private void DrawRunway(Graphics g, PhysicalRunway runway)
@@ -890,30 +1379,22 @@ namespace AirportRunwaysPlugin
             double lengthPixels = Math.Sqrt(dx * dx + dy * dy);
             if (lengthPixels < 1) return;
 
-            double widthPixels = Math.Max(3.0, RunwayWidthNm * pixelsPerNm);
             float angle = (float)(Math.Atan2(dy, dx) * 180.0 / Math.PI);
 
-            // --- the runway itself: a filled strip, so it stands out from the chart
+            // --- the runway itself: a thin bright white line, the same weight however far the chart is
+            // zoomed in — the runway is a reference line here, not a plan view.
             GraphicsState state = g.Save();
             try
             {
                 g.TranslateTransform(first.X, first.Y);
                 g.RotateTransform(angle);
 
-                using (var fill = new SolidBrush(runwayFill))
-                using (var border = new Pen(ControlPaint.Dark(runwayFill, 0.35f)))
-                using (var threshold = new Pen(background, 1f))
+                using (var line = new Pen(runwayFill, RunwayLinePixels))
                 {
-                    var strip = new RectangleF(0, (float)(-widthPixels / 2.0), (float)lengthPixels, (float)widthPixels);
-                    g.FillRectangle(fill, strip);
-                    g.DrawRectangle(border, strip.X, strip.Y, strip.Width, strip.Height);
+                    line.StartCap = LineCap.Flat;
+                    line.EndCap = LineCap.Flat;
 
-                    // threshold bars at both ends, like the markings on a real runway
-                    if (widthPixels >= 4)
-                    {
-                        g.DrawLine(threshold, 1f, strip.Y + 1f, 1f, strip.Y + strip.Height - 1f);
-                        g.DrawLine(threshold, strip.Right - 1f, strip.Y + 1f, strip.Right - 1f, strip.Y + strip.Height - 1f);
-                    }
+                    g.DrawLine(line, 0f, 0f, (float)lengthPixels, 0f);
                 }
             }
             finally
@@ -921,12 +1402,12 @@ namespace AirportRunwaysPlugin
                 g.Restore(state);
             }
 
-            // --- centrelines: through the runway and extended past both thresholds
-            using (var centreline = new Pen(accent, 1f))
+            // --- extensions of the centreline past both thresholds: plain grey, solid, so they read as
+            // a reference line rather than as part of the runway.
+            using (var extensionPen = new Pen(extension, 1f))
             {
-                centreline.DashPattern = new float[] { 6f, 4f };
-                DrawExtension(g, centreline, runway, true, lengthPixels, first, second, angle);
-                DrawExtension(g, centreline, runway, false, lengthPixels, first, second, angle);
+                DrawExtension(g, extensionPen, runway, true, lengthPixels, first, second, angle);
+                DrawExtension(g, extensionPen, runway, false, lengthPixels, first, second, angle);
             }
         }
 
@@ -946,18 +1427,59 @@ namespace AirportRunwaysPlugin
             PointF end = ExtensionEnd(runway, fromFirstEnd);
 
             g.DrawLine(pen, start, end);
-            // A short tick where the extension leaves the threshold makes the direction obvious.
-            double tick = Math.Max(2.0, Math.Min(6.0, lengthPixels * 0.05));
+
+            // The direction across the extension, which is the way every mark on it runs.
             double perpendicular = Conversions.DegreesToRadians(bearing + rotationDegrees + 90.0);
-            float tx = (float)(Math.Sin(perpendicular) * tick);
-            float ty = (float)(-Math.Cos(perpendicular) * tick);
-            g.DrawLine(pen, start.X - tx, start.Y - ty, start.X + tx, start.Y + ty);
+            float ux = (float)Math.Sin(perpendicular);
+            float uy = (float)(-Math.Cos(perpendicular));
+
+            // A short tick where the extension leaves the threshold makes the direction obvious.
+            float tick = (float)Math.Max(2.0, Math.Min(6.0, lengthPixels * 0.05));
+            g.DrawLine(pen, start.X - ux * tick, start.Y - uy * tick, start.X + ux * tick, start.Y + uy * tick);
+
+            // --- and the marks along it: one every interval, so how many there are follows from the
+            // interval and how long the extension is.
+            List<double> marks = ExtensionMarkDistancesKm();
+            if (marks.Count > 0)
+            {
+                float markHalf = Math.Max(2.5f, Math.Min(5.0f, tick));
+
+                foreach (double kilometres in marks)
+                {
+                    PointF at = ExtensionMarkPoint(runway, fromFirstEnd, kilometres);
+
+                    g.DrawLine(pen, at.X - ux * markHalf, at.Y - uy * markHalf,
+                        at.X + ux * markHalf, at.Y + uy * markHalf);
+                }
+            }
+
+            // --- and, on its own, the line four kilometres out from the threshold, in its own colour.
+            if (!threshold4KmVisible) return;
+
+            PointF fourKm = Threshold4KmPoint(runway, fromFirstEnd);
+            float fourKmHalf = Math.Max(3.5f, Math.Min(7.0f, tick * 1.4f));
+
+            using (var fourKmPen = new Pen(threshold4Km, 1.4f))
+            {
+                g.DrawLine(fourKmPen, fourKm.X - ux * fourKmHalf, fourKm.Y - uy * fourKmHalf,
+                    fourKm.X + ux * fourKmHalf, fourKm.Y + uy * fourKmHalf);
+            }
         }
 
-        private void DrawRunwayLabels(Graphics g, PhysicalRunway runway, Font font)
+        /// <summary>
+        /// All the threshold designators. They sit beside the runway end rather than beyond it, and one
+        /// that cannot be placed without landing on another is left out: on four parallel runways only a
+        /// few pixels apart, some of them simply do not fit.
+        /// </summary>
+        private void DrawAllRunwayLabels(Graphics g, Font font)
         {
-            DrawEndLabel(g, font, runway, runway.First, runway.ReciprocalHeadingDeg);
-            DrawEndLabel(g, font, runway, runway.Second, runway.TrueHeadingDeg);
+            endLabels.Clear();
+
+            foreach (PhysicalRunway runway in airport.Runways)
+            {
+                DrawEndLabel(g, font, runway, runway.First, runway.ReciprocalHeadingDeg);
+                DrawEndLabel(g, font, runway, runway.Second, runway.TrueHeadingDeg);
+            }
         }
 
         private void DrawEndLabel(Graphics g, Font font, PhysicalRunway runway, RunwayEnd end, double outwardBearing)
@@ -965,41 +1487,64 @@ namespace AirportRunwaysPlugin
             PointF threshold = Project(end.Position);
             if (threshold.IsEmpty) return;
 
-            double stripHalf = Math.Max(1.5, RunwayWidthNm * pixelsPerNm / 2.0);
-            double offsetNm = (stripHalf + font.Height * 0.7 + 2.0) / Math.Max(1.0, pixelsPerNm);
-            PointF outward = DiagramGeometry.ScreenOffset(outwardBearing, offsetNm, pixelsPerNm, rotationDegrees);
+            SizeF size = g.MeasureString(end.Name, font);
+            PointF at = EndLabelPosition(threshold, RunwayWidthNm, outwardBearing, size, pixelsPerNm, rotationDegrees);
 
-            float x = threshold.X + outward.X;
-            float y = threshold.Y + outward.Y;
+            var box = new RectangleF(at.X - size.Width / 2f, at.Y - size.Height / 2f, size.Width, size.Height);
 
-            // The label reads along the runway as it appears on screen, so the view rotation counts.
-            float angle = DiagramGeometry.UprightAngle(outwardBearing + rotationDegrees);
+            // Too dense to place: the designator is dropped rather than printed over its neighbour.
+            if (OverlapsAnyLabel(endLabels, box)) return;
 
-            GraphicsState state = g.Save();
-            try
+            // Nothing is gained by listing one that is off the edge of the window.
+            if (box.Right < 0 || box.Bottom < 0 || box.Left > Width || box.Top > Height) return;
+
+            endLabels.Add(box);
+
+            // The designator is always written horizontally, parallel to the bottom of the screen.
+            using (var brush = new SolidBrush(label))
+            using (var format = new StringFormat())
             {
-                g.TranslateTransform(x, y);
-                g.RotateTransform(angle);
+                format.Alignment = StringAlignment.Center;
+                format.LineAlignment = StringAlignment.Center;
+                g.DrawString(end.Name, font, brush, at.X, at.Y, format);
+            }
+        }
 
-                using (var brush = new SolidBrush(label))
-                using (var format = new StringFormat())
-                {
-                    format.Alignment = StringAlignment.Center;
-                    format.LineAlignment = StringAlignment.Center;
-                    g.DrawString(end.Name, font, brush, 0, 0, format);
-                }
-            }
-            finally
-            {
-                g.Restore(state);
-            }
+        /// <summary>
+        /// Where a threshold designator goes: centred on the runway's own line and just beyond the
+        /// threshold, so it sits outside the runway end rather than beside it. The text itself is always
+        /// written horizontally.
+        /// </summary>
+        internal static PointF EndLabelPosition(PointF threshold, double runwayWidthNm, double outwardBearing,
+            SizeF labelSize, double pixelsPerNm, double rotationDegrees)
+        {
+            double scale = Math.Max(1.0, pixelsPerNm);
+            double stripHalf = Math.Max(1.5, runwayWidthNm * pixelsPerNm / 2.0);
+
+            // How far the middle of the label has to be for its near edge to clear the threshold: the box
+            // is drawn flat, so its extent along the runway direction depends on the screen angle.
+            double screen = Conversions.DegreesToRadians(outwardBearing + rotationDegrees);
+            double reach = (Math.Abs(Math.Sin(screen)) * labelSize.Width
+                + Math.Abs(Math.Cos(screen)) * labelSize.Height) / 2.0;
+
+            double offsetPixels = stripHalf + reach + 3.0;
+            PointF offset = DiagramGeometry.ScreenOffset(outwardBearing, offsetPixels / scale, scale, rotationDegrees);
+
+            return new PointF(threshold.X + offset.X, threshold.Y + offset.Y);
         }
 
         // ------------------------------------------------------------------ traffic
 
+        /// <summary>How far outside the control an aircraft may still be and be worth drawing.</summary>
+        internal const float OffscreenMargin = 60f;
+
         /// <summary>
         /// Every aircraft inside the view: its history trail, the one-minute prediction line (vatSys'
         /// velocity vector) and a circle on where it is now.
+        ///
+        /// What counts as "inside" is the window itself, not the circle that fits its shorter side: on a
+        /// wide window an aircraft can be well outside that circle and still be plainly on screen, and
+        /// culling it there made targets vanish as the chart was zoomed.
         /// </summary>
         private void DrawTraffic(Graphics g, Font font, Font smallFont)
         {
@@ -1014,37 +1559,48 @@ namespace AirportRunwaysPlugin
             {
                 if (target == null || target.Position == null) continue;
                 if (!showGround && target.OnGround) continue;
-                if (!DiagramGeometry.WithinRange(centre, range, target.Position, 1.15)) continue;
 
-                DrawTarget(g, font, smallFont, target);
+                PointF at = Project(target.Position);
+                if (at.IsEmpty) continue;
+                if (!OnScreen(at)) continue;
+
+                DrawTarget(g, font, smallFont, target, at);
             }
 
             // Leader lines last, so they run over the chart rather than under it.
             foreach (LabelBox box in labels) DrawLeader(g, box);
         }
 
-        private void DrawTarget(Graphics g, Font font, Font smallFont, TrafficTarget target)
+        /// <summary>True when a point is inside the control, or close enough to its edge to matter.</summary>
+        internal bool OnScreen(PointF at)
         {
-            PointF now = Project(target.Position);
+            return at.X >= -OffscreenMargin && at.X <= Width + OffscreenMargin
+                && at.Y >= -OffscreenMargin && at.Y <= Height + OffscreenMargin;
+        }
+
+        private void DrawTarget(Graphics g, Font font, Font smallFont, TrafficTarget target, PointF now)
+        {
             if (now.IsEmpty) return;
 
-            // Blue for the flights that departed from this airport, yellow for everything else;
-            // coasting tracks are dimmed inside TargetColour.
+            // The symbol, trail and prediction are dimmed while a track is coasting, the way the ASD
+            // dims them. The label text is not: a coasting track comes and goes every sweep, and text
+            // that keeps changing brightness is hard to read.
             Color colour = TargetColour(target);
+            Color labelColour = BaseTrafficColour(target);
 
             DrawHistory(g, target, colour);
             DrawPrediction(g, target, colour);
 
-            // Where the aircraft is now: an open circle with a dot in the middle.
+            // Where the aircraft is now: an open circle with a dot in the middle. The leader line stops
+            // at this circle, so its radius is shared with DrawLeader.
             using (var pen = new Pen(colour, 1.6f))
             using (var brush = new SolidBrush(colour))
             {
-                const float radius = 6f;
-                g.DrawEllipse(pen, now.X - radius, now.Y - radius, radius * 2, radius * 2);
+                g.DrawEllipse(pen, now.X - SymbolRadius, now.Y - SymbolRadius, SymbolRadius * 2, SymbolRadius * 2);
                 g.FillEllipse(brush, now.X - 1.5f, now.Y - 1.5f, 3f, 3f);
             }
 
-            DrawLabel(g, font, smallFont, target, now, colour);
+            DrawLabel(g, font, smallFont, target, now, labelColour);
         }
 
         /// <summary>
@@ -1053,16 +1609,16 @@ namespace AirportRunwaysPlugin
         ///     callsign        landing runway
         ///     aircraft type   wake category
         ///     altitude        speed
-        ///     distance to threshold
+        ///     distance
         ///
-        /// Which fields appear, and the font size, come from the right-click menu. Cells are separated
-        /// by a single space. A label the user dragged keeps its offset; the rest are placed by trying
-        /// the candidate offsets in turn and taking the first that does not sit on a label already
-        /// placed, so traffic on final and on the ground does not print its labels on top of each other.
+        /// Which fields appear comes from the right-click menu. Cells are separated by a single space.
+        /// A label the user dragged keeps its offset; the rest are placed by trying the candidate
+        /// offsets in turn and taking the first that does not sit on a label already placed, so traffic
+        /// on final and on the ground does not print its labels on top of each other.
         /// </summary>
         private void DrawLabel(Graphics g, Font font, Font smallFont, TrafficTarget target, PointF now, Color colour)
         {
-            double? distanceKm = ShowLabelField(LabelField.Distance) ? ThresholdDistanceKm(target) : null;
+            double? distanceKm = ShowLabelField(LabelField.Distance) ? TargetDistanceKm(target) : null;
 
             string[][] cells = new string[][]
             {
@@ -1078,7 +1634,10 @@ namespace AirportRunwaysPlugin
                 },
                 new string[]
                 {
-                    ShowLabelField(LabelField.Altitude) ? target.LevelText : null,
+                    // The climb / descent mark rides in the altitude cell, right after the level.
+                    ShowLabelField(LabelField.Altitude)
+                        ? LevelTextWithTrend(target.AltitudeFt, target.OnGround, target.VerticalSpeedFpm)
+                        : null,
                     ShowLabelField(LabelField.Speed) ? target.SpeedText : null
                 },
                 new string[]
@@ -1128,6 +1687,16 @@ namespace AirportRunwaysPlugin
             placement.Box = box;
             placement.Symbol = now;
             placement.Colour = colour;
+
+            // The cells of the first row, so the leader line knows where to attach: the right hand
+            // corner of the landing runway when the label sits left of the aircraft, the left hand
+            // corner of the callsign when it sits right of it.
+            float firstRowHeight = sizes[0][0].Height;
+            placement.CallsignCell = new RectangleF(box.X, box.Y, Math.Max(1f, sizes[0][0].Width), firstRowHeight);
+            placement.RunwayCell = string.IsNullOrEmpty(cells[0][1])
+                ? RectangleF.Empty
+                : new RectangleF(box.X + columnOne + gap, box.Y, sizes[0][1].Width, firstRowHeight);
+
             labels.Add(placement);
 
             using (var brush = new SolidBrush(colour))
@@ -1169,7 +1738,38 @@ namespace AirportRunwaysPlugin
             return gap < 2f ? 4f : gap;
         }
 
-        /// <summary>"7.4 km" — the distance cell and the range rings both read in kilometres.</summary>
+        /// <summary>Vertical speed, in feet per minute, before the climb or descent mark is shown.</summary>
+        internal const int TrendThresholdFpm = 100;
+
+        /// <summary>The mark put right of the altitude: ∧ climbing, ∨ descending.</summary>
+        internal const string ClimbMark = "\u2227";
+        internal const string DescendMark = "\u2228";
+
+        /// <summary>1 while climbing, -1 while descending, 0 when level or too shallow to tell.</summary>
+        internal static int VerticalTrend(double verticalSpeedFpm)
+        {
+            if (verticalSpeedFpm >= TrendThresholdFpm) return 1;
+            if (verticalSpeedFpm <= -TrendThresholdFpm) return -1;
+            return 0;
+        }
+
+        /// <summary>
+        /// The altitude cell: "FL350", "5000" or "GND", with ∧ or ∨ straight after it while the aircraft
+        /// is climbing or descending.
+        /// </summary>
+        internal static string LevelTextWithTrend(int altitudeFt, bool onGround, double verticalSpeedFpm)
+        {
+            string level = TrafficStore.LevelText(altitudeFt, onGround);
+            if (onGround) return level;
+
+            int trend = VerticalTrend(verticalSpeedFpm);
+            if (trend > 0) return level + ClimbMark;
+            if (trend < 0) return level + DescendMark;
+
+            return level;
+        }
+
+        /// <summary>"7.4 km" — a distance written out with its unit.</summary>
         internal static string FormatKilometres(double kilometres)
         {
             if (kilometres < 10.0) return kilometres.ToString("0.0", CultureInfo.InvariantCulture) + " km";
@@ -1177,14 +1777,27 @@ namespace AirportRunwaysPlugin
         }
 
         /// <summary>
-        /// How far an aircraft is from the threshold it is landing on, in kilometres. The landing
-        /// runway comes from the flight plan; when there is none, the nearest threshold is used.
+        /// The range ring label: the number of kilometres on its own. The rings are the only thing on the
+        /// chart measured in kilometres, so repeating the unit at every ring just adds clutter.
         /// </summary>
-        internal double? ThresholdDistanceKm(TrafficTarget target)
+        internal static string FormatRingLabel(double kilometres)
+        {
+            if (kilometres < 10.0) return kilometres.ToString("0.#", CultureInfo.InvariantCulture);
+            return kilometres.ToString("0", CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// How far an aircraft is from the airport, in kilometres.
+        ///
+        /// When the flight plan names a landing runway, that is measured to the threshold of that runway
+        /// — the point it will touch down on. When it does not, the distance is to the middle of the
+        /// runway system, which is the point the whole chart is built around.
+        /// </summary>
+        internal double? TargetDistanceKm(TrafficTarget target)
         {
             if (target == null || target.Position == null || airport == null) return null;
 
-            RunwayEnd chosen = null;
+            RunwayEnd threshold = null;
 
             if (!string.IsNullOrEmpty(target.LandingRunway))
             {
@@ -1193,30 +1806,32 @@ namespace AirportRunwaysPlugin
                     if (end == null || end.Position == null) continue;
                     if (!string.Equals(end.Name, target.LandingRunway, StringComparison.OrdinalIgnoreCase)) continue;
 
-                    chosen = end;
+                    threshold = end;
                     break;
                 }
             }
 
-            if (chosen == null)
+            if (threshold != null)
+                return Conversions.CalculateDistance(target.Position, threshold.Position) * KilometresPerNm;
+
+            Coordinate middle = airport.RunwayCentre();
+            if (middle == null) return null;
+
+            return Conversions.CalculateDistance(target.Position, middle) * KilometresPerNm;
+        }
+
+        /// <summary>True when the distance shown is the one to a runway threshold, rather than the centre.</summary>
+        internal bool HasLandingThreshold(TrafficTarget target)
+        {
+            if (target == null || airport == null || string.IsNullOrEmpty(target.LandingRunway)) return false;
+
+            foreach (RunwayEnd end in airport.Ends)
             {
-                double nearest = double.MaxValue;
-
-                foreach (RunwayEnd end in airport.Ends)
-                {
-                    if (end == null || end.Position == null) continue;
-
-                    double distance = Conversions.CalculateDistance(target.Position, end.Position);
-                    if (distance >= nearest) continue;
-
-                    nearest = distance;
-                    chosen = end;
-                }
+                if (end != null && end.Position != null
+                    && string.Equals(end.Name, target.LandingRunway, StringComparison.OrdinalIgnoreCase)) return true;
             }
 
-            if (chosen == null || chosen.Position == null) return null;
-
-            return Conversions.CalculateDistance(target.Position, chosen.Position) * KilometresPerNm;
+            return false;
         }
 
         /// <summary>The first candidate offset that is free, or the first one when they are all taken.</summary>
@@ -1255,21 +1870,73 @@ namespace AirportRunwaysPlugin
         }
 
         /// <summary>
-        /// The leader line: from the edge of the label to the middle of the aircraft circle, which is
-        /// what the symbol is.
+        /// The leader line, from the border of the label to the edge of the aircraft circle.
         /// </summary>
         private void DrawLeader(Graphics g, LabelBox box)
         {
-            PointF start = new PointF(
-                Math.Max(box.Box.Left, Math.Min(box.Symbol.X, box.Box.Right)),
-                Math.Max(box.Box.Top, Math.Min(box.Symbol.Y, box.Box.Bottom)));
-
-            if (Math.Abs(start.X - box.Symbol.X) < 1f && Math.Abs(start.Y - box.Symbol.Y) < 1f) return;
+            PointF start;
+            PointF end;
+            if (!LeaderSegment(box, SymbolRadius, out start, out end)) return;
 
             using (var pen = new Pen(Color.FromArgb(190, box.Colour), 1f))
             {
-                g.DrawLine(pen, start, box.Symbol);
+                g.DrawLine(pen, start, end);
             }
+        }
+
+        /// <summary>
+        /// The leader line as two points: where it crosses the border of the label, and where it meets
+        /// the circle around the aircraft.
+        ///
+        /// The line always aims at the middle of the label, and the part of it inside the label frame is
+        /// not drawn — so it reads as a line running from the border towards the middle, without
+        /// crossing the text. False when there is no room for a line at all.
+        /// </summary>
+        internal static bool LeaderSegment(LabelBox box, float symbolRadius, out PointF start, out PointF end)
+        {
+            start = PointF.Empty;
+            end = PointF.Empty;
+            if (box == null) return false;
+
+            var middle = new PointF(box.Box.Left + box.Box.Width / 2f, box.Box.Top + box.Box.Height / 2f);
+
+            double dx = box.Symbol.X - middle.X;
+            double dy = box.Symbol.Y - middle.Y;
+            double length = Math.Sqrt(dx * dx + dy * dy);
+            if (length < 0.001) return false;
+
+            double unitX = dx / length;
+            double unitY = dy / length;
+
+            // How far the ray from the middle has to travel before it leaves the label.
+            double border = BorderDistance(box.Box, middle, unitX, unitY);
+            if (border <= 0.0) return false;                 // the middle is not inside the label
+            if (length - border <= symbolRadius) return false; // the aircraft is against the label
+
+            start = new PointF((float)(middle.X + unitX * border), (float)(middle.Y + unitY * border));
+
+            double stop = length - symbolRadius;
+            end = new PointF((float)(middle.X + unitX * stop), (float)(middle.Y + unitY * stop));
+
+            return true;
+        }
+
+        /// <summary>
+        /// How far a ray from the middle of a rectangle travels before it crosses the border, in pixels.
+        /// Zero when the point is not inside the rectangle.
+        /// </summary>
+        internal static double BorderDistance(RectangleF box, PointF middle, double unitX, double unitY)
+        {
+            if (!box.Contains(middle)) return 0.0;
+
+            double best = double.MaxValue;
+
+            if (unitX > 1e-9) best = Math.Min(best, (box.Right - middle.X) / unitX);
+            if (unitX < -1e-9) best = Math.Min(best, (box.Left - middle.X) / unitX);
+            if (unitY > 1e-9) best = Math.Min(best, (box.Bottom - middle.Y) / unitY);
+            if (unitY < -1e-9) best = Math.Min(best, (box.Top - middle.Y) / unitY);
+
+            return best == double.MaxValue ? 0.0 : best;
         }
 
         /// <summary>The history trail from RadarTrack.PositionHistory, newest brightest.</summary>
@@ -1368,22 +2035,18 @@ namespace AirportRunwaysPlugin
         }
 
         /// <summary>
-        /// The four cardinal points, placed where they actually are in the current view: north sits at
-        /// screen bearing 0 + rotation, east at 90 + rotation, and so on. With the view unrotated that
-        /// is the familiar N top / E right / S bottom / W left.
+        /// The four cardinal points, placed where they actually are in the current view — north at screen
+        /// bearing 0 + rotation, east at 90 + rotation, and so on — and pushed out to the very edge of the
+        /// window, so they mark the directions without taking up any of the chart. All four are drawn
+        /// alike: north is not picked out.
         /// </summary>
         private void DrawCompass(Graphics g, Font font)
         {
-            float centreX = Width / 2f + panX;
-            float centreY = Height / 2f + panY;
-            float radius = Math.Max(24f, Math.Min(Width, Height) / 2f - 16f);
-
             string[] letters = new string[] { "N", "E", "S", "W" };
             double[] bearings = new double[] { 0, 90, 180, 270 };
 
-            using (var brush = new SolidBrush(dim))
-            using (var northBrush = new SolidBrush(label))
-            using (var dot = new SolidBrush(dim))
+            using (var brush = new SolidBrush(compass))
+            using (var dot = new SolidBrush(compass))
             using (var format = new StringFormat())
             {
                 format.Alignment = StringAlignment.Center;
@@ -1391,76 +2054,40 @@ namespace AirportRunwaysPlugin
 
                 for (int i = 0; i < letters.Length; i++)
                 {
-                    PointF offset = DiagramGeometry.ScreenOffset(bearings[i], radius, 1.0, rotationDegrees);
-                    var at = new PointF(centreX + offset.X, centreY + offset.Y);
-
                     SizeF size = g.MeasureString(letters[i], font);
-                    var box = new RectangleF(
-                        at.X - size.Width / 2f - 2f,
-                        at.Y - size.Height / 2f - 1f,
-                        size.Width + 4f,
-                        size.Height + 2f);
+                    PointF at = CompassLetterCentre(bearings[i], size);
 
-                    // Keep the letters inside the control even when the view is panned.
-                    if (box.Left < 0f) box.X = 0f;
-                    if (box.Top < 0f) box.Y = 0f;
-                    if (box.Right > Width) box.X = Width - box.Width;
-                    if (box.Bottom > Height) box.Y = Height - box.Height;
-
-                    g.DrawString(letters[i], font, i == 0 ? northBrush : brush,
-                        box.X + box.Width / 2f, box.Y + box.Height / 2f, format);
-
+                    g.DrawString(letters[i], font, brush, at.X, at.Y, format);
                     g.FillEllipse(dot, at.X - 1f, at.Y - 1f, 2f, 2f);
                 }
             }
         }
 
-        private void DrawCaption(Graphics g, Font font, Font smallFont)
+        /// <summary>
+        /// Where one compass letter sits: out along its own direction from the middle of the window,
+        /// stopping just inside the edge so the letter itself stays in view whatever the view is doing.
+        /// </summary>
+        internal PointF CompassLetterCentre(double bearing, SizeF textSize)
         {
-            if (airport == null) return;
+            var middle = new PointF(Width / 2f, Height / 2f);
+            double angle = Conversions.DegreesToRadians(bearing + rotationDegrees);
+            double unitX = Math.Sin(angle);
+            double unitY = -Math.Cos(angle);
 
-            using (var brush = new SolidBrush(label))
-            using (var dimBrush = new SolidBrush(dim))
-            {
-                g.DrawString(airport.Icao + "  " + airport.Name, font, brush, 8, 6);
-                g.DrawString(airport.Elevation + " ft   " + airport.Runways.Count
-                    + (airport.Runways.Count == 1 ? " runway" : " runways"), smallFont, dimBrush, 8, 6 + font.Height + 1);
+            double reach = BorderDistance(new RectangleF(0, 0, Width, Height), middle, unitX, unitY);
+            double inset = Math.Max(textSize.Width, textSize.Height) / 2.0 + 3.0;
+            double distance = Math.Max(0.0, reach - inset);
 
-                // The runway list with the true heading measured from the threshold coordinates; this
-                // used to be the read-out panel of the window.
-                var runways = new StringBuilder();
-                foreach (PhysicalRunway runway in airport.Runways)
-                {
-                    if (runways.Length > 0) runways.Append("   ");
-                    runways.Append(runway.Label);
-                    runways.Append(' ');
-                    runways.Append(Math.Round(runway.TrueHeadingDeg).ToString("000", CultureInfo.InvariantCulture));
-                }
+            float x = (float)(middle.X + unitX * distance);
+            float y = (float)(middle.Y + unitY * distance);
 
-                g.DrawString(runways.ToString() + "   (true headings from the coordinates)", smallFont, dimBrush, 8,
-                    6 + (font.Height + 1) * 2);
-            }
-        }
+            // Never let a letter fall outside the control.
+            float halfWidth = textSize.Width / 2f + 2f;
+            float halfHeight = textSize.Height / 2f + 2f;
 
-        private void DrawScaleBar(Graphics g, Font font)
-        {
-            // Kilometres, like the rings and the distance cell of the labels.
-            double target = RangeNm * KilometresPerNm / 4.0;
-            double kilometres = NiceKilometres(target);
-            float pixels = (float)(KilometresToNm(kilometres) * pixelsPerNm);
-            if (pixels < 12 || pixels > Width * 0.6) return;
-
-            float x = 10;
-            float y = Height - 18f;
-
-            using (var pen = new Pen(dim, 1.6f))
-            using (var brush = new SolidBrush(dim))
-            {
-                g.DrawLine(pen, x, y, x + pixels, y);
-                g.DrawLine(pen, x, y - 4, x, y + 4);
-                g.DrawLine(pen, x + pixels, y - 4, x + pixels, y + 4);
-                g.DrawString(FormatKilometres(kilometres), font, brush, x, y - 16);
-            }
+            return new PointF(
+                Math.Min(Width - halfWidth, Math.Max(halfWidth, x)),
+                Math.Min(Height - halfHeight, Math.Max(halfHeight, y)));
         }
 
         private void DrawCentred(Graphics g, Font font, string text, Color colour)
@@ -1483,36 +2110,18 @@ namespace AirportRunwaysPlugin
         }
 
         private static Font bodyFont;
-        private static Font smallFont;
 
         /// <summary>
-        /// vatSys' own font, one point smaller. The window has no control bar any more, so the chart
-        /// carries all of the text and it has to stay out of the way of the runways.
+        /// The one font every piece of text uses. It is vatSys' small font, one step down from the size
+        /// the chart used to be drawn at, and every piece of text is the same size.
         /// </summary>
-        internal static Font Smaller(Font source, float amount)
-        {
-            if (source == null) return SystemFonts.DefaultFont;
-
-            float size = source.Size - amount;
-            if (size < 6f) size = 6f;
-
-            try
-            {
-                return new Font(source.FontFamily, size, source.Style, source.Unit);
-            }
-            catch
-            {
-                return source;
-            }
-        }
-
-        private static Font BodyFont()
+        internal static Font UiFont()
         {
             if (bodyFont == null)
             {
                 try
                 {
-                    bodyFont = Smaller(MMI.eurofont_sml, 1f);
+                    bodyFont = MMI.eurofont_xsml ?? MMI.eurofont_sml ?? SystemFonts.DefaultFont;
                 }
                 catch
                 {
@@ -1523,21 +2132,14 @@ namespace AirportRunwaysPlugin
             return bodyFont;
         }
 
+        private static Font BodyFont()
+        {
+            return UiFont();
+        }
+
         private static Font SmallFont()
         {
-            if (smallFont == null)
-            {
-                try
-                {
-                    smallFont = Smaller(MMI.eurofont_xsml, 1f);
-                }
-                catch
-                {
-                    smallFont = SystemFonts.DefaultFont;
-                }
-            }
-
-            return smallFont;
+            return UiFont();
         }
     }
 }

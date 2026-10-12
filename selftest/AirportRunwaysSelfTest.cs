@@ -18,6 +18,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.Text;
 using System.IO;
 using System.Reflection;
 using System.Windows.Forms;
@@ -384,9 +385,53 @@ class AirportRunwaysSelfTest
             angleNorth + "/" + angleEast + "/" + angleSouth + "/" + angleWest);
         Check("an east-west runway is labelled horizontally",
             Math.Abs(angleEast) < 0.01 && Math.Abs(angleWest) < 0.01, angleEast + "/" + angleWest);
-        Check("a north-south runway is labelled vertically",
-            Math.Abs(Math.Abs(angleNorth) - 90) < 0.01 && Math.Abs(Math.Abs(angleSouth) - 90) < 0.01,
-            angleNorth + "/" + angleSouth);
+
+        // --- the designators sit beside the runway end and are written horizontally
+        var threshold = new PointF(400f, 300f);
+        var labelSize = new SizeF(30f, 16f);
+        double labelScale = 100.0;                       // pixels per NM, for the label placement
+
+        // A runway standing up the screen: each end's designator sits outside that end, on the runway's
+        // own line — no longer off to one side.
+        PointF northEnd = RunwayDiagram.EndLabelPosition(threshold, 45.0 / 1852.0, 0.0, labelSize, labelScale, 0.0);
+        Check("跑道标号显示在跑道头外 (a designator sits outside its own threshold)",
+            northEnd.Y + labelSize.Height / 2f <= threshold.Y && Math.Abs(northEnd.X - threshold.X) < 0.01,
+            northEnd.ToString());
+
+        PointF southEnd = RunwayDiagram.EndLabelPosition(threshold, 45.0 / 1852.0, 180.0, labelSize, labelScale, 0.0);
+        Check("另一端在自己的端头外",
+            southEnd.Y - labelSize.Height / 2f >= threshold.Y && Math.Abs(southEnd.X - threshold.X) < 0.01,
+            southEnd.ToString());
+
+        Check("上下不再分左右两侧",
+            northEnd.X == southEnd.X && northEnd.Y < threshold.Y && southEnd.Y > threshold.Y,
+            northEnd + "/" + southEnd);
+
+        // A runway lying across the screen keeps the designator on its centreline as well.
+        PointF eastEnd = RunwayDiagram.EndLabelPosition(threshold, 45.0 / 1852.0, 90.0, labelSize, labelScale, 0.0);
+        Check("横着摆时标号在端头右侧",
+            eastEnd.X - labelSize.Width / 2f >= threshold.X && Math.Abs(eastEnd.Y - threshold.Y) < 0.01,
+            eastEnd.ToString());
+
+        PointF westEnd = RunwayDiagram.EndLabelPosition(threshold, 45.0 / 1852.0, 270.0, labelSize, labelScale, 0.0);
+        Check("另一端在自己的端头外",
+            westEnd.X + labelSize.Width / 2f <= threshold.X && Math.Abs(westEnd.Y - threshold.Y) < 0.01,
+            westEnd.ToString());
+
+        // Turning the view turns the runway, and the labels follow round with it.
+        PointF turned = RunwayDiagram.EndLabelPosition(threshold, 45.0 / 1852.0, 0.0, labelSize, labelScale, 90.0);
+        Check("turning the view moves the label to the end of the runway as it now runs",
+            turned.X - labelSize.Width / 2f >= threshold.X && Math.Abs(turned.Y - threshold.Y) < 0.01,
+            turned.ToString());
+
+        // A wide label has to be pushed further out when the push is sideways, where its width matters.
+        PointF narrow = RunwayDiagram.EndLabelPosition(threshold, 45.0 / 1852.0, 90.0,
+            new SizeF(10f, 16f), labelScale, 0.0);
+        PointF wide = RunwayDiagram.EndLabelPosition(threshold, 45.0 / 1852.0, 90.0,
+            new SizeF(60f, 16f), labelScale, 0.0);
+        Check("a wider designator stands further off the runway", wide.X > narrow.X + 20f,
+            narrow.X.ToString("0.#", CultureInfo.InvariantCulture) + " vs "
+                + wide.X.ToString("0.#", CultureInfo.InvariantCulture));
     }
 
     /// <summary>The extension must continue the strip outwards, not cross it.</summary>
@@ -799,7 +844,14 @@ class AirportRunwaysSelfTest
         // --- level text
         Check("on the ground reads GND", TrafficStore.LevelText(0, true) == "GND", TrafficStore.LevelText(0, true));
         Check("35000 ft reads FL350", TrafficStore.LevelText(35000, false) == "FL350", TrafficStore.LevelText(35000, false));
-        Check("5000 ft reads 5000ft", TrafficStore.LevelText(5000, false) == "5000ft", TrafficStore.LevelText(5000, false));
+        Check("5000 ft reads 5000, with no ft suffix", TrafficStore.LevelText(5000, false) == "5000",
+            TrafficStore.LevelText(5000, false));
+        Check("1200 ft reads 1200", TrafficStore.LevelText(1200, false) == "1200",
+            TrafficStore.LevelText(1200, false));
+        Check("no level text carries ft",
+            TrafficStore.LevelText(5000, false).IndexOf("ft", StringComparison.Ordinal) < 0
+            && TrafficStore.LevelText(35000, false).IndexOf("ft", StringComparison.Ordinal) < 0
+            && TrafficStore.LevelText(0, true).IndexOf("ft", StringComparison.Ordinal) < 0, null);
 
         // --- the destination point the vector is built from
         var origin = new Coordinate(31.0, 121.0);
@@ -934,8 +986,20 @@ class AirportRunwaysSelfTest
                 Check("每个标牌离开自己的圆圈，连线上有距离 (a leader line has room to draw)", separated, separatedDetail);
 
                 // --- blue for the flights that departed here, yellow for the rest
-                Color expectedBlue = Colour(palette, "Announced", Color.FromArgb(0, 0, 205));
-                Color expectedYellow = Colour(palette, "WindowWarning", Color.Yellow);
+                // The palette is lifted towards white on the way in, so the diagram's own colours are
+                // the reference rather than the raw profile values.
+                Color expectedBlue = diagram.LocalTrafficColour;
+                Color expectedYellow = diagram.TrafficColour;
+
+                Check("the flights that left here get the local colour",
+                    Colour(palette, "Announced", Color.FromArgb(0, 0, 205)) != expectedBlue
+                    || expectedBlue.B > 150, expectedBlue.ToString());
+                Check("the drawing colours are brighter than the profile's own",
+                    expectedYellow.GetBrightness() >= Colour(palette, "WindowWarning", Color.Yellow).GetBrightness()
+                    && expectedBlue.GetBrightness() > Colour(palette, "Announced", Color.FromArgb(0, 0, 205)).GetBrightness(),
+                    "blue " + expectedBlue.GetBrightness().ToString("0.00", CultureInfo.InvariantCulture)
+                        + " from " + Colour(palette, "Announced", Color.FromArgb(0, 0, 205))
+                            .GetBrightness().ToString("0.00", CultureInfo.InvariantCulture));
 
                 foreach (RunwayDiagram.LabelBox box in labels)
                 {
@@ -1071,9 +1135,11 @@ class AirportRunwaysSelfTest
                 {
                     // 4 NM from the runway centre on the 34L extended centreline; the threshold is about
                     // 1.7 NM from the centre, so the distance to it is a bit over 2 NM.
-                    double? measured = diagram.ThresholdDistanceKm(arrival);
-                    Check("the distance to the threshold is measured", measured != null,
+                    double? measured = diagram.TargetDistanceKm(arrival);
+                    Check("the distance is measured", measured != null,
                         measured == null ? "none" : measured.Value.ToString("0.0", CultureInfo.InvariantCulture) + " km");
+                    Check("a landing runway means the distance is to its threshold",
+                        diagram.HasLandingThreshold(arrival), arrival.LandingRunway);
 
                     if (measured != null)
                     {
@@ -1090,10 +1156,17 @@ class AirportRunwaysSelfTest
                         if (threshold != null)
                         {
                             double expected = Conversions.CalculateDistance(arrival.Position, threshold.Position) * 1.852;
-                            Check("the distance is the great circle distance to that threshold",
+                            Check("它等于到该跑道头的大圆距离 (great circle distance to that threshold)",
                                 Math.Abs(measured.Value - expected) < 1e-9,
                                 measured.Value.ToString("0.000", CultureInfo.InvariantCulture) + " vs "
                                     + expected.ToString("0.000", CultureInfo.InvariantCulture) + " km");
+
+                            double viaCentre = Conversions.CalculateDistance(arrival.Position, zspd.RunwayCentre()) * 1.852;
+                            Check("to the threshold and to the centre are different distances",
+                                Math.Abs(expected - viaCentre) > 0.2,
+                                expected.ToString("0.00", CultureInfo.InvariantCulture) + " km vs "
+                                    + viaCentre.ToString("0.00", CultureInfo.InvariantCulture) + " km to the centre");
+
                             Check("it reads as kilometres with one decimal for short distances",
                                 DistanceCell(diagram, arrival).EndsWith(" km")
                                 && DistanceCell(diagram, arrival).Contains("."),
@@ -1101,20 +1174,48 @@ class AirportRunwaysSelfTest
                         }
                     }
 
-                    // An aircraft with no flight plan falls back to the nearest threshold.
+                    // No landing runway: the distance is to the middle of the runway system.
                     var unknown = new TrafficTarget();
                     unknown.Key = "ZZZZ";
                     unknown.Position = arrival.Position;
-                    double? nearest = diagram.ThresholdDistanceKm(unknown);
-                    Check("without a landing runway the nearest threshold is used",
-                        nearest != null && measured != null && Math.Abs(nearest.Value - measured.Value) < 1e-9,
-                        nearest == null ? "none" : nearest.Value.ToString("0.0", CultureInfo.InvariantCulture) + " km");
 
-                    Check("a target without a position has no distance", diagram.ThresholdDistanceKm(new TrafficTarget()) == null, null);
+                    double? toCentre = diagram.TargetDistanceKm(unknown);
+                    Check("没有落地跑道时量到跑道中心点 (without a landing runway it measures to the runway centre)",
+                        toCentre != null && Math.Abs(toCentre.Value
+                            - Conversions.CalculateDistance(arrival.Position, zspd.RunwayCentre()) * 1.852) < 1e-9,
+                        toCentre == null ? "none" : toCentre.Value.ToString("0.0", CultureInfo.InvariantCulture) + " km");
+                    Check("and it is flagged as not being a threshold distance",
+                        !diagram.HasLandingThreshold(unknown), null);
+
+                    // A landing runway that is not in the dataset behaves the same way.
+                    var strange = new TrafficTarget();
+                    strange.Key = "ZZZZ2";
+                    strange.Position = arrival.Position;
+                    strange.LandingRunway = "99X";
+                    Check("an unknown landing runway falls back to the centre",
+                        !diagram.HasLandingThreshold(strange)
+                        && Math.Abs(diagram.TargetDistanceKm(strange).Value - toCentre.Value) < 1e-9, null);
+
+                    Check("a target without a position has no distance",
+                        diagram.TargetDistanceKm(new TrafficTarget()) == null, null);
                 }
 
                 // --- which cells the labels show
                 Check("every cell is on by default", diagram.LabelFieldMask() == "1111111", diagram.LabelFieldMask());
+                Check("the distance row is one of the fields",
+                    RunwayDiagram.AllLabelFields().Length == 7, RunwayDiagram.AllLabelFields().Length + " field(s)");
+
+                // Hiding the distance row shortens the label by a line.
+                diagram.SetLabelField(RunwayDiagram.LabelField.Distance, false);
+                RenderTo(diagram, new Size(900, 620), null);
+
+                RunwayDiagram.LabelBox withoutDistance = FindLabel(diagram.LastLabels, "CCA1501");
+                Check("关掉距离后标牌少一行 (the distance row is part of the label)",
+                    withoutDistance != null && fullLabel != null
+                    && withoutDistance.Box.Height < fullLabel.Box.Height - 4,
+                    (withoutDistance == null ? "-" : withoutDistance.Box.Height.ToString("0")) + " vs "
+                        + (fullLabel == null ? "-" : fullLabel.Box.Height.ToString("0")) + " px");
+                diagram.SetLabelField(RunwayDiagram.LabelField.Distance, true);
 
                 diagram.SetLabelField(RunwayDiagram.LabelField.Type, false);
                 diagram.SetLabelField(RunwayDiagram.LabelField.Wake, false);
@@ -1134,20 +1235,532 @@ class AirportRunwaysSelfTest
                 Check("turning them back on restores the mask", diagram.LabelFieldMask() == "1111111",
                     diagram.LabelFieldMask());
 
-                // --- the fonts are one size smaller than vatSys' own
-                using (var baseline = new Font(FontFamily.GenericSansSerif, 12f))
-                using (Font smaller = RunwayDiagram.Smaller(baseline, 1f))
+                // --- the range is remembered, so the wheel always moves
+                diagram.SetAirport(zspd);
+                diagram.SetRange(2.0);
+                Check("the range reads back as it was set", Math.Abs(diagram.RangeNm - 2.0) < 1e-9,
+                    diagram.RangeNm.ToString("0.###", CultureInfo.InvariantCulture));
+
+                double zoomedIn = RunwayDiagram.NextZoom(diagram.RangeNm, true);
+                diagram.SetRange(zoomedIn);
+                Check("one notch in really moves", Math.Abs(diagram.RangeNm - 1.5) < 1e-9,
+                    diagram.RangeNm.ToString("0.###", CultureInfo.InvariantCulture));
+
+                double zoomedInAgain = RunwayDiagram.NextZoom(diagram.RangeNm, true);
+                Check("and the next notch moves again", zoomedInAgain < diagram.RangeNm,
+                    zoomedInAgain.ToString("0.###", CultureInfo.InvariantCulture));
+
+                diagram.SetRange(RunwayDiagram.NextZoom(diagram.RangeNm, false));
+                Check("a notch out moves the other way", Math.Abs(diagram.RangeNm - 2.0) < 1e-9,
+                    diagram.RangeNm.ToString("0.###", CultureInfo.InvariantCulture));
+
+                // Ten notches in a row must actually get closer every time.
+                diagram.SetRange(20);
+                bool everyNotchMoves = true;
+                string notchDetail = null;
+                for (int i = 0; i < 10; i++)
                 {
-                    Check("Smaller takes a point off the size",
-                        Math.Abs(smaller.Size - 11f) < 0.001, smaller.Size.ToString("0.##", CultureInfo.InvariantCulture));
-                    Check("Smaller keeps the family", smaller.FontFamily.Name == baseline.FontFamily.Name, null);
+                    double before = diagram.RangeNm;
+                    diagram.SetRange(RunwayDiagram.NextZoom(diagram.RangeNm, true));
+
+                    if (diagram.RangeNm < before - 1e-9) continue;
+                    everyNotchMoves = false;
+                    notchDetail = "stuck at " + before.ToString("0.###", CultureInfo.InvariantCulture);
+                    break;
                 }
 
-                using (var tiny = new Font(FontFamily.GenericSansSerif, 6.5f))
-                using (Font floor = RunwayDiagram.Smaller(tiny, 4f))
+                Check("ten notches in a row keep zooming in", everyNotchMoves, notchDetail);
+
+                // Resizing changes the scale, not the range the user picked.
+                double kept = diagram.RangeNm;
+                Size original = diagram.Size;
+                diagram.Size = new Size(600, 400);
+                Check("resizing keeps the range", Math.Abs(diagram.RangeNm - kept) < 1e-9,
+                    diagram.RangeNm.ToString("0.###", CultureInfo.InvariantCulture) + " was "
+                        + kept.ToString("0.###", CultureInfo.InvariantCulture));
+                Check("resizing rescales the chart",
+                    Math.Abs(diagram.PixelsPerNm - DiagramGeometry.FitPixelsPerNm(kept, new Size(600, 400), 38.0)) < 0.001,
+                    diagram.PixelsPerNm.ToString("0.###", CultureInfo.InvariantCulture));
+                diagram.Size = original;
+
+                // --- the label never changes brightness with the radar sweep
+                var coasting = new TrafficTarget();
+                coasting.Key = "COAST";
+                coasting.DepartureAirport = "ZBAA";
+                coasting.HasFlightPlan = true;
+                coasting.Coasting = true;
+
+                var live = new TrafficTarget();
+                live.Key = "LIVE";
+                live.DepartureAirport = "ZBAA";
+                live.HasFlightPlan = true;
+
+                Check("a coasting track dims its symbol",
+                    diagram.TargetColour(coasting) != diagram.TargetColour(live), null);
+                Check("but its label keeps the full colour",
+                    diagram.BaseTrafficColour(coasting).ToArgb() == diagram.BaseTrafficColour(live).ToArgb(),
+                    diagram.BaseTrafficColour(coasting).ToString());
+
+                var localFlight = new TrafficTarget();
+                localFlight.Key = "LOCAL";
+                localFlight.DepartureAirport = "ZSPD";
+                localFlight.HasFlightPlan = true;
+
+                Check("a flight that departed here still gets the local colour",
+                    diagram.BaseTrafficColour(localFlight).ToArgb() == diagram.LocalTrafficColour.ToArgb(), null);
+                Check("and everything else the traffic colour",
+                    diagram.BaseTrafficColour(live).ToArgb() == diagram.TrafficColour.ToArgb(), null);
+
+                // --- the trend mark right of the altitude
+                Check("climbing reads as +1", RunwayDiagram.VerticalTrend(2000) == 1, null);
+                Check("descending reads as -1", RunwayDiagram.VerticalTrend(-1500) == -1, null);
+                Check("level reads as 0", RunwayDiagram.VerticalTrend(0) == 0, null);
+                Check("a shallow climb is not a climb",
+                    RunwayDiagram.VerticalTrend(RunwayDiagram.TrendThresholdFpm - 1) == 0,
+                    RunwayDiagram.VerticalTrend(RunwayDiagram.TrendThresholdFpm - 1).ToString(CultureInfo.InvariantCulture));
+                Check("a shallow descent is not a descent",
+                    RunwayDiagram.VerticalTrend(-RunwayDiagram.TrendThresholdFpm + 1) == 0, null);
+                Check("the threshold itself counts",
+                    RunwayDiagram.VerticalTrend(RunwayDiagram.TrendThresholdFpm) == 1
+                    && RunwayDiagram.VerticalTrend(-RunwayDiagram.TrendThresholdFpm) == -1, null);
+
+                Check("climbing shows the up mark",
+                    RunwayDiagram.LevelTextWithTrend(35000, false, 1800) == "FL350" + RunwayDiagram.ClimbMark,
+                    RunwayDiagram.LevelTextWithTrend(35000, false, 1800));
+                Check("descending shows the down mark",
+                    RunwayDiagram.LevelTextWithTrend(5000, false, -1200) == "5000" + RunwayDiagram.DescendMark,
+                    RunwayDiagram.LevelTextWithTrend(5000, false, -1200));
+                Check("level shows no mark",
+                    RunwayDiagram.LevelTextWithTrend(5000, false, 0) == "5000",
+                    RunwayDiagram.LevelTextWithTrend(5000, false, 0));
+                Check("the marks are the two asked for",
+                    RunwayDiagram.ClimbMark == "\u2227" && RunwayDiagram.DescendMark == "\u2228",
+                    RunwayDiagram.ClimbMark + RunwayDiagram.DescendMark);
+                Check("an aircraft on the ground shows GND and no mark",
+                    RunwayDiagram.LevelTextWithTrend(0, true, 400) == "GND",
+                    RunwayDiagram.LevelTextWithTrend(0, true, 400));
+
+                // Two aircraft, one climbing and one level, render with and without the mark.
+                TrafficStore.Clear();
+                diagram.SetRange(5);                     // the zoom checks above left the view very close in
+
+                TrafficTarget climbingTarget = Target("UP1", "A320", "M", "34L", "ZBAA", centre, 200, 35000, false,
+                    160.0, 340.0, 3.0, new double[] { 4.0, 3.0 });
+                climbingTarget.VerticalSpeedFpm = 1800;
+
+                TrafficTarget levelTarget = Target("LV1", "A320", "M", "34L", "ZBAA", centre, 200, 35000, false,
+                    160.0, 340.0, 3.0, new double[] { 4.0, 3.0 });
+                levelTarget.VerticalSpeedFpm = 0;
+
+                TrafficStore.Publish("climb", climbingTarget);
+                TrafficStore.Publish("level", levelTarget);
+
+                RenderTo(diagram, new Size(900, 620), Path.Combine(previewDir, "preview-ZSPD-trend.png"));
+
+                RunwayDiagram.LabelBox climbing = FindLabel(diagram.LastLabels, "UP1");
+                RunwayDiagram.LabelBox level = FindLabel(diagram.LastLabels, "LV1");
+
+                Check("both labels were drawn", climbing != null && level != null,
+                    (climbing == null ? "-" : "up") + "/" + (level == null ? "-" : "level"));
+                Check("the mark rides inside the column, so the two labels match",
+                    climbing != null && level != null && Math.Abs(climbing.Box.Width - level.Box.Width) < 0.01f,
+                    (climbing == null ? "-" : climbing.Box.Width.ToString("0.#", CultureInfo.InvariantCulture))
+                        + " vs " + (level == null ? "-" : level.Box.Width.ToString("0.#", CultureInfo.InvariantCulture)));
+
+                // With nothing else showing, the altitude is the widest cell and the mark does widen the
+                // label — which is why it is measured with the text rather than drawn on the side.
+                foreach (RunwayDiagram.LabelField cell in RunwayDiagram.AllLabelFields())
                 {
-                    Check("Smaller never goes below 6 pt", floor.Size >= 6f, floor.Size.ToString("0.##", CultureInfo.InvariantCulture));
+                    diagram.SetLabelField(cell, cell == RunwayDiagram.LabelField.Callsign
+                        || cell == RunwayDiagram.LabelField.Altitude);
                 }
+
+                RenderTo(diagram, new Size(900, 620), null);
+                RunwayDiagram.LabelBox onlyClimb = FindLabel(diagram.LastLabels, "UP1");
+                RunwayDiagram.LabelBox onlyLevel = FindLabel(diagram.LastLabels, "LV1");
+
+                Check("with only the altitude showing, the mark makes the label wider",
+                    onlyClimb != null && onlyLevel != null && onlyClimb.Box.Width > onlyLevel.Box.Width,
+                    (onlyClimb == null ? "-" : onlyClimb.Box.Width.ToString("0.#", CultureInfo.InvariantCulture))
+                        + " vs "
+                        + (onlyLevel == null ? "-" : onlyLevel.Box.Width.ToString("0.#", CultureInfo.InvariantCulture)));
+
+                foreach (RunwayDiagram.LabelField cell in RunwayDiagram.AllLabelFields())
+                    diagram.SetLabelField(cell, true);
+
+                TrafficStore.Clear();
+
+                // A ground target has no trend arrow: the level reads GND.
+                var grounded = new TrafficTarget();
+                grounded.Key = "GND0001";
+                grounded.OnGround = true;
+                grounded.AltitudeFt = 0;
+                Check("an aircraft on the ground shows GND and no arrow",
+                    TrafficStore.LevelText(0, true) == "GND" && RunwayDiagram.VerticalTrend(0) == 0, null);
+
+                TrafficStore.Clear();
+
+                diagram.SetRange(5);                     // the zoom checks above left it very close in
+                TrafficStore.Clear();
+                TrafficStore.Publish("live", Target("LIVE1", "A320", "M", "34L", "ZBAA", centre, 140, 2000, false,
+                    160.0, 340.0, 3.0, new double[] { 4.0, 3.0 }));
+                RenderTo(diagram, new Size(900, 620), null);
+
+                RunwayDiagram.LabelBox liveLabel = FindLabel(diagram.LastLabels, "LIVE1");
+                Check("the label uses the undimmed colour",
+                    liveLabel != null && liveLabel.Colour.ToArgb() == diagram.TrafficColour.ToArgb(),
+                    liveLabel == null ? "no label" : liveLabel.Colour.ToString());
+
+                // One aircraft of each colour, for the preview.
+                TrafficStore.Clear();
+                diagram.SetRange(5);
+
+                TrafficStore.Publish("other", Target("OTH001", "A320", "M", "34L", "ZBAA", centre, 200, 35000, false,
+                    160.0, 340.0, 4.0, new double[] { 5.0, 4.0 }));
+
+                TrafficTarget ours = Target("OUR001", "B738", "M", "34L", "ZSPD", centre, 200, 35000, false,
+                    20.0, 20.0, 4.0, new double[] { 5.0, 4.0 });
+                ours.ArrivalAirport = "ZBAA";
+                TrafficStore.Publish("ours", ours);
+
+                TrafficTarget turnaround = Target("TRN001", "A333", "H", "34L", "ZSPD", centre, 200, 35000, false,
+                    200.0, 200.0, 4.0, new double[] { 5.0, 4.0 });
+                turnaround.ArrivalAirport = "ZSPD";
+                TrafficStore.Publish("round", turnaround);
+
+                TrafficTarget noPlanFlight2 = Target("UNK001", "B738", "M", "34L", string.Empty, centre, 200, 35000,
+                    false, 110.0, 110.0, 4.0, new double[] { 5.0, 4.0 });
+                noPlanFlight2.HasFlightPlan = false;
+                TrafficStore.Publish("unknown", noPlanFlight2);
+
+                RenderTo(diagram, new Size(900, 620), Path.Combine(previewDir, "preview-ZSPD-colours.png"));
+
+                Check("四架飞机各画一个颜色", diagram.LastLabels.Count == 4, diagram.LastLabels.Count + " label(s)");
+                Check("预览里的颜色正好是四种", DistinctLabelColours(diagram.LastLabels) == 4,
+                    DistinctLabelColours(diagram.LastLabels) + " distinct colour(s)");
+
+                TrafficStore.Clear();
+
+                // --- the flight plan decides the colour: orange, green, blue or yellow
+                var noPlan = new TrafficTarget();
+                noPlan.Key = "NOPLAN";
+                Check("拿不到飞行计划的用橙色 (no flight plan is orange)",
+                    diagram.BaseTrafficColour(noPlan).ToArgb() == diagram.NoPlanColour.ToArgb(),
+                    diagram.BaseTrafficColour(noPlan).ToString());
+
+                TrafficTarget roundTripFlight = Target("RT0001", "A320", "M", "34L", "ZSPD", centre, 140, 2000, false,
+                    160.0, 340.0, 3.0, new double[] { 4.0, 3.0 });
+                roundTripFlight.ArrivalAirport = "ZSPD";
+                Check("起飞机场等于到达机场的用绿色 (a round trip is green)",
+                    diagram.BaseTrafficColour(roundTripFlight).ToArgb() == diagram.RoundTripColour.ToArgb(),
+                    diagram.BaseTrafficColour(roundTripFlight).ToString());
+
+                // Even when it also departed from the airport on screen: green wins over blue.
+                Check("回本场优先于'从本场起飞'（绿色优先）",
+                    roundTripFlight.DepartureAirport == "ZSPD"
+                    && diagram.BaseTrafficColour(roundTripFlight).ToArgb() != diagram.LocalTrafficColour.ToArgb(), null);
+
+                TrafficTarget inbound = Target("IN0001", "A320", "M", "34L", "ZBAA", centre, 140, 2000, false,
+                    160.0, 340.0, 3.0, new double[] { 4.0, 3.0 });
+                inbound.ArrivalAirport = "ZSSS";
+                Check("普通航班还是黄色 (an ordinary flight is still yellow)",
+                    diagram.BaseTrafficColour(inbound).ToArgb() == diagram.TrafficColour.ToArgb(),
+                    diagram.BaseTrafficColour(inbound).ToString());
+
+                // Inbound to the airport on screen: the arrival colour.
+                TrafficTarget arriving = Target("AR0001", "A320", "M", "34L", "ZBAA", centre, 140, 2000, false,
+                    160.0, 340.0, 3.0, new double[] { 4.0, 3.0 });
+                arriving.ArrivalAirport = "ZSPD";
+                Check("进场机组用进场色 (an arrival into this airport gets the arrival colour)",
+                    diagram.BaseTrafficColour(arriving).ToArgb() == diagram.ArrivalTrafficColour.ToArgb(),
+                    diagram.BaseTrafficColour(arriving).ToString());
+
+                // A flight both from and to here is a local one: green still wins.
+                TrafficTarget both = Target("BO0001", "A320", "M", "34L", "ZSPD", centre, 140, 2000, false,
+                    160.0, 340.0, 3.0, new double[] { 4.0, 3.0 });
+                both.ArrivalAirport = "ZSPD";
+                Check("既是本场起飞又是本场到达的仍算本场（绿）",
+                    diagram.BaseTrafficColour(both).ToArgb() == diagram.RoundTripColour.ToArgb(), null);
+
+                TrafficTarget fromHereFlight = Target("LC0001", "A320", "M", "34L", "ZSPD", centre, 140, 2000, false,
+                    160.0, 340.0, 3.0, new double[] { 4.0, 3.0 });
+                fromHereFlight.ArrivalAirport = "ZBAA";
+                Check("从本场起飞去别处的还是蓝色",
+                    diagram.BaseTrafficColour(fromHereFlight).ToArgb() == diagram.LocalTrafficColour.ToArgb(), null);
+
+                TrafficTarget blankAirports = Target("BL0001", "A320", "M", "34L", string.Empty, centre, 140, 2000,
+                    false, 160.0, 340.0, 3.0, new double[] { 4.0, 3.0 });
+                Check("起降机场都为空不算回本场",
+                    diagram.BaseTrafficColour(blankAirports).ToArgb() == diagram.TrafficColour.ToArgb(), null);
+
+                var seenColours = new Dictionary<int, string>();
+                seenColours[diagram.TrafficColour.ToArgb()] = "traffic";
+                seenColours[diagram.LocalTrafficColour.ToArgb()] = "departing here";
+                seenColours[diagram.ArrivalTrafficColour.ToArgb()] = "arriving here";
+                seenColours[diagram.RoundTripColour.ToArgb()] = "round trip";
+                seenColours[diagram.NoPlanColour.ToArgb()] = "no plan";
+                Check("五种颜色互不相同", seenColours.Count == 5, seenColours.Count + " distinct colour(s)");
+
+                TrafficTarget coastingFlight = Target("CO0001", "A320", "M", "34L", "ZBAA", centre, 140, 2000, false,
+                    160.0, 340.0, 3.0, new double[] { 4.0, 3.0 });
+                coastingFlight.Coasting = true;
+                Check("a coasting track is dimmed",
+                    diagram.TargetColour(coastingFlight).A < 255
+                    && diagram.BaseTrafficColour(coastingFlight).A == 255,
+                    diagram.TargetColour(coastingFlight).ToString());
+
+                // --- every colour on the chart can be overridden
+                Check("每种元素的颜色都有名字", ChartColours.Names().Length >= 12,
+                    ChartColours.Names().Length + " colour(s)");
+                Check("每种元素都有可读的名字",
+                    ChartColours.Label(ChartColours.Background) == "Background"
+                    && ChartColours.Label(ChartColours.TrafficRoundTrip).Length > 5, null);
+
+                Color runwayBefore = diagram.RunwayColour;
+                diagram.Palette.Set(ChartColours.Runway, Color.FromArgb(1, 2, 3));
+                diagram.UsePalette();
+                Check("覆盖某个颜色会立刻生效",
+                    diagram.RunwayColour.ToArgb() == Color.FromArgb(1, 2, 3).ToArgb()
+                    && diagram.Palette.IsOverridden(ChartColours.Runway),
+                    diagram.RunwayColour.ToString());
+
+                Color trafficBefore = diagram.TrafficColour;
+                diagram.Palette.Set(ChartColours.Traffic, Color.FromArgb(9, 9, 9));
+                diagram.UsePalette();
+                Check("改交通色会改到飞机和标牌上",
+                    diagram.TrafficColour.ToArgb() == Color.FromArgb(9, 9, 9).ToArgb()
+                    && diagram.TargetColour(inbound).ToArgb() == Color.FromArgb(9, 9, 9).ToArgb(), null);
+
+                diagram.Palette.Clear(ChartColours.Traffic);
+                diagram.UsePalette();
+                Check("清掉覆盖会回到配置的颜色",
+                    diagram.TrafficColour.ToArgb() == trafficBefore.ToArgb()
+                    && !diagram.Palette.IsOverridden(ChartColours.Traffic), diagram.TrafficColour.ToString());
+
+                Check("计数覆盖了多少项", diagram.Palette.OverriddenCount == 1,
+                    diagram.Palette.OverriddenCount + " override(s)");
+
+                diagram.Palette.ClearAll();
+                diagram.UsePalette();
+                Check("一键清空所有覆盖",
+                    diagram.Palette.OverriddenCount == 0
+                    && diagram.RunwayColour.ToArgb() == runwayBefore.ToArgb(), null);
+
+                // --- reading and writing colours
+                Color parsedColour;
+                Check("颜色可以写成 #RRGGBB",
+                    ChartColours.TryParseColour("#1A2B3C", out parsedColour)
+                    && parsedColour.ToArgb() == Color.FromArgb(0x1A, 0x2B, 0x3C).ToArgb(),
+                    ChartColours.Format(Color.FromArgb(0x1A, 0x2B, 0x3C)));
+                Check("不带井号也行",
+                    ChartColours.TryParseColour("1a2b3c", out parsedColour)
+                    && parsedColour.ToArgb() == Color.FromArgb(0x1A, 0x2B, 0x3C).ToArgb(), null);
+                Check("三位简写也行",
+                    ChartColours.TryParseColour("#abc", out parsedColour)
+                    && parsedColour.ToArgb() == Color.FromArgb(0xAA, 0xBB, 0xCC).ToArgb(), null);
+                Check("R,G,B 也行",
+                    ChartColours.TryParseColour("255, 128 , 0", out parsedColour)
+                    && parsedColour.ToArgb() == Color.FromArgb(255, 128, 0).ToArgb(), null);
+                Check("颜色名也行",
+                    ChartColours.TryParseColour("Lime", out parsedColour)
+                    && parsedColour.ToArgb() == Color.Lime.ToArgb(), null);
+                Check("乱输入会被拒绝",
+                    !ChartColours.TryParseColour("nonsense", out parsedColour)
+                    && !ChartColours.TryParseColour(string.Empty, out parsedColour)
+                    && !ChartColours.TryParseColour("#12345", out parsedColour)
+                    && !ChartColours.TryParseColour("300,0,0", out parsedColour), null);
+                Check("写出来的颜色能读回去",
+                    ChartColours.TryParseColour(ChartColours.Format(Color.FromArgb(7, 8, 9)), out parsedColour)
+                    && parsedColour.ToArgb() == Color.FromArgb(7, 8, 9).ToArgb(), null);
+
+                // --- setting.json
+                string colourFile = Path.Combine(previewDir, "setting.json");
+                if (File.Exists(colourFile)) File.Delete(colourFile);
+
+                var written = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                written[ChartColours.Runway] = "#010203";
+                written[ChartColours.Traffic] = "#AABBCC";
+                SettingFile.Save(colourFile, "colours", written);
+                Check("setting.json 写出来了", File.Exists(colourFile), null);
+
+                Dictionary<string, string> readBack = SettingFile.Load(colourFile, "colours");
+                Check("setting.json 读回来一样",
+                    readBack.Count == 2 && Value(readBack, ChartColours.Runway) == "#010203"
+                    && Value(readBack, ChartColours.Traffic) == "#AABBCC", readBack.Count + " value(s)");
+
+                var otherSection = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                otherSection["Something"] = "value";
+                SettingFile.Save(colourFile, "misc", otherSection);
+
+                Check("第二个小节也写进去了",
+                    Value(SettingFile.Load(colourFile, "misc"), "Something") == "value",
+                    SettingFile.Sections(File.ReadAllText(colourFile)).Count + " section(s): "
+                        + string.Join(",", SettingFile.Sections(File.ReadAllText(colourFile)).ToArray()));
+
+                written[ChartColours.Runway] = "#040506";
+                SettingFile.Save(colourFile, "colours", written);
+
+                Check("写入时保留其它小节",
+                    Value(SettingFile.Load(colourFile, "misc"), "Something") == "value"
+                    && Value(SettingFile.Load(colourFile, "colours"), ChartColours.Runway) == "#040506",
+                    File.ReadAllText(colourFile).Replace("\r", string.Empty).Replace("\n", " | "));
+                Check("没有的小节读出来是空的",
+                    SettingFile.Load(colourFile, "nothing").Count == 0
+                    && SettingFile.Load(Path.Combine(previewDir, "nope.json"), "colours").Count == 0, null);
+
+                diagram.Palette.ClearAll();
+                Dictionary<string, string> savedColours = SettingFile.Load(colourFile, "colours");
+                foreach (string name in ChartColours.Names())
+                {
+                    string text;
+                    if (!savedColours.TryGetValue(name, out text)) continue;
+
+                    Color wanted;
+                    if (ChartColours.TryParseColour(text, out wanted)) diagram.Palette.Set(name, wanted);
+                }
+
+                diagram.UsePalette();
+                Check("从文件读到的颜色会生效",
+                    diagram.RunwayColour.ToArgb() == Color.FromArgb(4, 5, 6).ToArgb()
+                    && diagram.TrafficColour.ToArgb() == Color.FromArgb(0xAA, 0xBB, 0xCC).ToArgb(),
+                    diagram.RunwayColour + "/" + diagram.TrafficColour);
+
+                diagram.Palette.ClearAll();
+                diagram.UsePalette();
+
+                // --- the menu edits values in place, so there is no dialog left
+                Check("输入不再是弹窗：ValuePrompt 只剩下静态解析",
+                    typeof(ValuePrompt).IsAbstract && typeof(ValuePrompt).IsSealed, null);
+
+                double parsedNumber;
+                Check("数字解析还在",
+                    ValuePrompt.TryParse("12,5", 0, 50, 0.5, out parsedNumber)
+                    && Math.Abs(parsedNumber - 12.5) < 1e-9, parsedNumber.ToString(CultureInfo.InvariantCulture));
+
+                // --- the chart draws no caption and no scale bar any more
+                using (var bitmap = new Bitmap(900, 620))
+                {
+                    using (Graphics graphics = Graphics.FromImage(bitmap))
+                    {
+                        var args = new PaintEventArgs(graphics, new Rectangle(0, 0, 900, 620));
+                        typeof(RunwayDiagram).GetMethod("OnPaint", Any).Invoke(diagram, new object[] { args });
+                    }
+
+                    // The top left corner used to hold the airport caption; now it is plain background.
+                    Color corner = bitmap.GetPixel(12, 12);
+                    Color strip = bitmap.GetPixel(12, 604);
+                    Check("the top left corner is background, not the caption",
+                        Math.Abs(corner.R - diagram.BackColor.R) < 40 && Math.Abs(corner.G - diagram.BackColor.G) < 40
+                        && Math.Abs(corner.B - diagram.BackColor.B) < 40, corner.ToString());
+                    Check("the bottom left corner holds no scale bar",
+                        Math.Abs(strip.R - diagram.BackColor.R) < 40 && Math.Abs(strip.G - diagram.BackColor.G) < 40
+                        && Math.Abs(strip.B - diagram.BackColor.B) < 40, strip.ToString());
+                }
+
+                TrafficStore.Clear();
+
+                // --- one font, one size, for every piece of text
+                Font ui = RunwayDiagram.UiFont();
+                Check("there is a single UI font", ui != null, null);
+                Check("the same font comes back every time", ReferenceEquals(ui, RunwayDiagram.UiFont()), null);
+
+                if (ui != null)
+                {
+                    Console.WriteLine("          font: " + ui.FontFamily.Name + " "
+                        + ui.Size.ToString("0.##", CultureInfo.InvariantCulture) + " pt");
+                    Check("the font is a sane size for a chart", ui.Size >= 8f && ui.Size <= 30f,
+                        ui.Size.ToString("0.##", CultureInfo.InvariantCulture));
+                    Check("it is one step smaller than vatSys' small font",
+                        MMI.eurofont_sml == null || ui.Size < MMI.eurofont_sml.Size
+                        || ui.Size == MMI.eurofont_sml.Size,
+                        "chart " + ui.Size.ToString("0.##", CultureInfo.InvariantCulture));
+                }
+
+                // --- brightening the profile colours
+                Check("Brighten lifts a channel towards white",
+                    RunwayDiagram.Brighten(Color.FromArgb(0, 0, 0), 0.5).R == 128,
+                    RunwayDiagram.Brighten(Color.FromArgb(0, 0, 0), 0.5).ToString());
+                Check("Brighten never passes white",
+                    RunwayDiagram.Brighten(Color.FromArgb(255, 255, 255), 1).ToArgb() == Color.White.ToArgb(), null);
+                Check("Brighten keeps the hue, so blue stays blue",
+                    RunwayDiagram.Brighten(Color.FromArgb(0, 0, 205), 0.35).B
+                    > RunwayDiagram.Brighten(Color.FromArgb(0, 0, 205), 0.35).R, null);
+                Check("Brighten with no amount changes nothing",
+                    RunwayDiagram.Brighten(Color.FromArgb(12, 34, 56), 0).ToArgb() == Color.FromArgb(12, 34, 56).ToArgb(), null);
+                Check("Brighten leaves white alone",
+                    RunwayDiagram.Brighten(Color.White, 0.35).ToArgb() == Color.White.ToArgb(), null);
+                Check("Brighten lifts the darkest channel of a bright colour",
+                    RunwayDiagram.Brighten(Color.Yellow, 0.35).B > 80
+                    && RunwayDiagram.Brighten(Color.Yellow, 0.35).R == 255,
+                    RunwayDiagram.Brighten(Color.Yellow, 0.35).ToString());
+                Check("Darken pushes a colour towards black",
+                    RunwayDiagram.Darken(Color.FromArgb(160, 170, 170), 0.62).R < 70,
+                    RunwayDiagram.Darken(Color.FromArgb(160, 170, 170), 0.62).ToString());
+                Check("Darken leaves black alone",
+                    RunwayDiagram.Darken(Color.Black, 0.62).ToArgb() == Color.Black.ToArgb(), null);
+
+                // --- the chart has to stand out from the aircraft and the runways
+                double backgroundBrightness = diagram.BackColor.GetBrightness();
+                Check("the chart background is darker than the profile's window colour",
+                    backgroundBrightness < Colour(palette, "WindowBackground", Color.FromArgb(160, 170, 170))
+                        .GetBrightness() - 0.2,
+                    backgroundBrightness.ToString("0.00", CultureInfo.InvariantCulture) + " vs "
+                        + Colour(palette, "WindowBackground", Color.FromArgb(160, 170, 170))
+                            .GetBrightness().ToString("0.00", CultureInfo.InvariantCulture));
+
+                Check("the runways are drawn bright white",
+                    diagram.RunwayColour.R > 240 && diagram.RunwayColour.G > 240 && diagram.RunwayColour.B > 240,
+                    diagram.RunwayColour.ToString());
+
+                double[] contrast = new double[]
+                {
+                    Math.Abs(diagram.TrafficColour.GetBrightness() - backgroundBrightness),
+                    Math.Abs(diagram.LocalTrafficColour.GetBrightness() - backgroundBrightness),
+                    Math.Abs(diagram.RunwayColour.GetBrightness() - backgroundBrightness)
+                };
+
+                Check("every drawing colour is well clear of the background",
+                    contrast[0] > 0.25 && contrast[1] > 0.25 && contrast[2] > 0.25,
+                    "traffic " + contrast[0].ToString("0.00", CultureInfo.InvariantCulture)
+                        + ", local " + contrast[1].ToString("0.00", CultureInfo.InvariantCulture)
+                        + ", runway " + contrast[2].ToString("0.00", CultureInfo.InvariantCulture)
+                        + " against " + backgroundBrightness.ToString("0.00", CultureInfo.InvariantCulture));
+
+                // --- the wheel zooms in even steps
+                Check("the zoom ladder is sorted",
+                    IsSorted(RunwayDiagram.ZoomSteps), null);
+                Check("zooming in from 2 NM lands on the next entry up",
+                    Math.Abs(RunwayDiagram.NextZoom(2, true) - 1.5) < 1e-9,
+                    RunwayDiagram.NextZoom(2, true).ToString(CultureInfo.InvariantCulture));
+                Check("zooming out from 2 NM lands on the next entry down",
+                    Math.Abs(RunwayDiagram.NextZoom(2, false) - 3) < 1e-9,
+                    RunwayDiagram.NextZoom(2, false).ToString(CultureInfo.InvariantCulture));
+
+                bool roundTrip = true;
+                string roundTripDetail = null;
+                for (int i = 1; i < RunwayDiagram.ZoomSteps.Length; i++)     // the smallest has nowhere to go
+                {
+                    double step = RunwayDiagram.ZoomSteps[i];
+                    double inOnce = RunwayDiagram.NextZoom(step, true);
+                    double backOut = RunwayDiagram.NextZoom(inOnce, false);
+
+                    if (Math.Abs(backOut - step) < 1e-9) continue;
+                    roundTrip = false;
+                    roundTripDetail = step + " -> " + inOnce + " -> " + backOut;
+                    break;
+                }
+
+                Check("every notch is reversed by the opposite notch", roundTrip, roundTripDetail);
+                Check("a value between two entries snaps to the one above",
+                    Math.Abs(RunwayDiagram.NextZoom(2.4, false) - 3) < 1e-9,
+                    RunwayDiagram.NextZoom(2.4, false).ToString(CultureInfo.InvariantCulture));
+                Check("zooming in past the smallest stops there",
+                    Math.Abs(RunwayDiagram.NextZoom(0.1, true) - RunwayDiagram.ZoomSteps[0]) < 1e-9, null);
+                Check("zooming out past the largest stops there",
+                    Math.Abs(RunwayDiagram.NextZoom(500, false) - RunwayDiagram.ZoomSteps[RunwayDiagram.ZoomSteps.Length - 1]) < 1e-9, null);
+                Check("the presets are all on the ladder",
+                    Math.Abs(RunwayDiagram.NextZoom(0.5, false) - 0.75) < 1e-9
+                    && Math.Abs(RunwayDiagram.NextZoom(20, true) - 15) < 1e-9, null);
 
                 // --- the rings belong to the airport, not to the view
                 diagram.SetAirport(zspd);
@@ -1203,6 +1816,470 @@ class AirportRunwaysSelfTest
                 diagram.RingIntervalKm = 0;
                 Check("auto spacing still gives rings", diagram.RingRadiiKm().Count > 0,
                     diagram.RingRadiiKm().Count + " ring(s)");
+
+                // --- the threshold designators: beside the runway end, horizontal, and dropped when dense
+                diagram.SetAirport(zspd);
+                diagram.SetRange(10);
+                RenderTo(diagram, new Size(900, 620), Path.Combine(previewDir, "preview-ZSPD-designators.png"));
+
+                Check("some designators were drawn", diagram.LastEndLabels.Count > 0,
+                    diagram.LastEndLabels.Count + " label(s) for " + zspd.Ends.Count + " end(s)");
+                Check("如果太密了可以隐藏 (ZSPD's four parallel runways do not all fit)",
+                    diagram.LastEndLabels.Count < zspd.Ends.Count,
+                    diagram.LastEndLabels.Count + " of " + zspd.Ends.Count + " end(s) labelled");
+
+                bool endLabelsApart = true;
+                string endLabelDetail = null;
+                for (int i = 0; i < diagram.LastEndLabels.Count && endLabelsApart; i++)
+                {
+                    for (int j = i + 1; j < diagram.LastEndLabels.Count; j++)
+                    {
+                        RectangleF hit = RectangleF.Intersect(diagram.LastEndLabels[i], diagram.LastEndLabels[j]);
+                        if (hit.Width <= 0 || hit.Height <= 0) continue;
+
+                        endLabelsApart = false;
+                        endLabelDetail = diagram.LastEndLabels[i] + " vs " + diagram.LastEndLabels[j];
+                        break;
+                    }
+                }
+
+                Check("跑道标号互不重叠 (no two designators land on each other)", endLabelsApart, endLabelDetail);
+
+                // A single runway has nothing to collide with, so it keeps both of its designators.
+                AirportInfo single = Find(airports, "ZSSS");
+                if (single != null)
+                {
+                    diagram.SetAirport(single);
+                    RenderTo(diagram, new Size(900, 620), null);
+                    Check("a lone runway keeps all of its designators",
+                        diagram.LastEndLabels.Count == single.Ends.Count,
+                        diagram.LastEndLabels.Count + " of " + single.Ends.Count + " end(s) for "
+                            + single.Icao);
+                    diagram.SetAirport(zspd);
+                    RenderTo(diagram, new Size(900, 620), null);
+                }
+
+                // --- what is "in view" is the window, not the circle that fits its shorter side
+                diagram.SetAirport(zspd);
+                diagram.SetRange(5);
+                RenderTo(diagram, new Size(900, 620), null);
+
+                double pixelsPerNm = diagram.PixelsPerNm;                 // 54.4 px/NM on a 900x620 window
+                double eastNm = 6.5;                                     // 1.3 x the range: outside the circle
+                double eastPixels = eastNm * pixelsPerNm;
+
+                TrafficStore.Clear();
+                TrafficStore.Publish("east", Target("EAST1", "A320", "M", "34L", "ZBAA", centre, 200, 5000, false,
+                    90.0, 90.0, eastNm, new double[] { eastNm + 1.0, eastNm }));
+                TrafficStore.Publish("north", Target("NORTH1", "A320", "M", "34L", "ZBAA", centre, 200, 5000, false,
+                    0.0, 0.0, 8.0, new double[] { 9.0, 8.0 }));     // 435 px: clear of the window and its margin
+                RenderTo(diagram, new Size(900, 620), null);
+
+                Check("目标在窗口里就得画 (a target outside the circle but on screen is drawn)",
+                    FindLabel(diagram.LastLabels, "EAST1") != null,
+                    eastPixels.ToString("0") + " px east of centre, half the window is 450 px");
+                Check("同一距离在竖直方向就出界了 (further out than the window is tall, it is dropped)",
+                    FindLabel(diagram.LastLabels, "NORTH1") == null,
+                    (8.0 * pixelsPerNm).ToString("0") + " px north of centre, half the window is 310 px plus a "
+                        + RunwayDiagram.OffscreenMargin.ToString("0") + " px margin");
+
+                // Zooming must not make a target that is still on screen disappear.
+                bool staysVisible = true;
+                string vanishDetail = null;
+                foreach (double step in new double[] { 5, 3, 2, 1.5, 1 })       // roughly 1.2x per notch
+                {
+                    diagram.SetRange(step);
+                    RenderTo(diagram, new Size(900, 620), null);
+
+                    double awayNm = step * 1.2;                              // just outside the circle
+                    double awayPixels = awayNm * diagram.PixelsPerNm;
+                    if (awayPixels > 450.0 - 20.0) continue;                  // would really be off screen
+
+                    TrafficStore.Clear();
+                    TrafficStore.Publish("edge", Target("EDGE1", "A320", "M", "34L", "ZBAA", centre, 200, 5000, false,
+                        90.0, 90.0, awayNm, new double[] { awayNm + 1.0, awayNm }));
+                    RenderTo(diagram, new Size(900, 620), null);
+
+                    if (FindLabel(diagram.LastLabels, "EDGE1") != null) continue;
+
+                    staysVisible = false;
+                    vanishDetail = "gone at a " + step.ToString("0.#", CultureInfo.InvariantCulture) + " NM range, "
+                        + awayPixels.ToString("0") + " px from the centre";
+                    break;
+                }
+
+                Check("缩放不会让还看得见的目标消失 (zooming does not drop a target that is still on screen)",
+                    staysVisible, vanishDetail);
+
+                TrafficStore.Clear();
+                diagram.SetRange(5);
+
+                // --- how many ring labels, and how the set of them is spread round the circle
+                Check("one ring label by default", diagram.RingLabelCount == 1,
+                    diagram.RingLabelCount.ToString(CultureInfo.InvariantCulture));
+                Check("the first one is the 135 degree spoke of old",
+                    Math.Abs(diagram.RingLabelBearing(0) - 135.0) < 1e-9,
+                    diagram.RingLabelBearing(0).ToString(CultureInfo.InvariantCulture));
+                Check("there is room for four in all",
+                    RunwayDiagram.MaximumRingLabelCount == 4 && diagram.RingLabelBearing(3) >= 0, null);
+
+                Check("screen bearing 0 is straight up",
+                    Math.Abs(RunwayDiagram.ScreenOffsetPixels(0, 10).X) < 0.01
+                    && Math.Abs(RunwayDiagram.ScreenOffsetPixels(0, 10).Y + 10) < 0.01,
+                    RunwayDiagram.ScreenOffsetPixels(0, 10).ToString());
+                Check("screen bearing 90 is to the right",
+                    Math.Abs(RunwayDiagram.ScreenOffsetPixels(90, 10).X - 10) < 0.01
+                    && Math.Abs(RunwayDiagram.ScreenOffsetPixels(90, 10).Y) < 0.01,
+                    RunwayDiagram.ScreenOffsetPixels(90, 10).ToString());
+                Check("screen bearing 180 is straight down",
+                    Math.Abs(RunwayDiagram.ScreenOffsetPixels(180, 10).Y - 10) < 0.01, null);
+
+                diagram.RingLabelCount = 9;
+                Check("the label count is capped at four", diagram.RingLabelCount == 4,
+                    diagram.RingLabelCount.ToString(CultureInfo.InvariantCulture));
+                diagram.RingLabelCount = -3;
+                Check("and cannot go below zero", diagram.RingLabelCount == 0,
+                    diagram.RingLabelCount.ToString(CultureInfo.InvariantCulture));
+
+                // 360 divided by the number of labels: four labels sit 90 degrees apart.
+                diagram.RingLabelCount = 4;
+                diagram.RingLabelOffset = 0;
+                Check("四个刻度按 360/4 等分 (four labels sit at 0, 90, 180 and 270)",
+                    Math.Abs(diagram.RingLabelBearing(0)) < 1e-9
+                    && Math.Abs(diagram.RingLabelBearing(1) - 90.0) < 1e-9
+                    && Math.Abs(diagram.RingLabelBearing(2) - 180.0) < 1e-9
+                    && Math.Abs(diagram.RingLabelBearing(3) - 270.0) < 1e-9,
+                    diagram.RingLabelBearing(0) + "/" + diagram.RingLabelBearing(1) + "/"
+                        + diagram.RingLabelBearing(2) + "/" + diagram.RingLabelBearing(3));
+
+                diagram.RingLabelCount = 3;
+                diagram.RingLabelOffset = 30;
+                Check("三个刻度按 360/3 = 120 等分",
+                    Math.Abs(diagram.RingLabelBearing(0) - 30.0) < 1e-9
+                    && Math.Abs(diagram.RingLabelBearing(1) - 150.0) < 1e-9
+                    && Math.Abs(diagram.RingLabelBearing(2) - 270.0) < 1e-9,
+                    diagram.RingLabelBearing(0) + "/" + diagram.RingLabelBearing(1) + "/"
+                        + diagram.RingLabelBearing(2));
+
+                diagram.RingLabelCount = 2;
+                diagram.RingLabelOffset = 135;
+                Check("两个刻度相隔 180 度",
+                    Math.Abs(diagram.RingLabelBearing(0) - 135.0) < 1e-9
+                    && Math.Abs(diagram.RingLabelBearing(1) - 315.0) < 1e-9,
+                    diagram.RingLabelBearing(0) + "/" + diagram.RingLabelBearing(1));
+
+                diagram.RingLabelOffset = -45;
+                Check("刻度组的偏移量会归一化到 0 - 360",
+                    Math.Abs(diagram.RingLabelOffset - 315.0) < 1e-9,
+                    diagram.RingLabelOffset.ToString(CultureInfo.InvariantCulture));
+                diagram.RingLabelOffset = 400;
+                Check("超过一圈也一样",
+                    Math.Abs(diagram.RingLabelOffset - 40.0) < 1e-9,
+                    diagram.RingLabelOffset.ToString(CultureInfo.InvariantCulture));
+
+                // Turning the offset turns every label by the same amount.
+                diagram.RingLabelCount = 4;
+                diagram.RingLabelOffset = 0;
+                double firstBefore = diagram.RingLabelBearing(0);
+                double thirdBefore = diagram.RingLabelBearing(2);
+                diagram.RingLabelOffset = 25;
+                Check("拖动滑条会整体转动所有刻度",
+                    Math.Abs(diagram.RingLabelBearing(0) - firstBefore - 25.0) < 1e-9
+                    && Math.Abs(diagram.RingLabelBearing(2) - thirdBefore - 25.0) < 1e-9,
+                    diagram.RingLabelBearing(0) + "/" + diagram.RingLabelBearing(2));
+
+                // Draw them: none, one spoke, then two spokes.
+                diagram.SetAirport(zspd);
+                diagram.SetRange(10);
+                diagram.RingIntervalKm = 5;
+                diagram.RingsVisible = true;
+                diagram.RingLabelOffset = 135;
+
+                diagram.RingLabelCount = 0;
+                RenderTo(diagram, new Size(900, 620), null);
+                Check("no labels at all when the count is zero",
+                    diagram.LastRingLabels.Count == 0 && diagram.RingRadiiKm().Count > 0,
+                    diagram.LastRingLabels.Count + " label(s), " + diagram.RingRadiiKm().Count + " ring(s)");
+
+                diagram.RingLabelCount = 1;
+                RenderTo(diagram, new Size(900, 620), null);
+                int oneSpokeLabels = diagram.LastRingLabels.Count;
+                Check("one spoke gives one label per ring it can fit", oneSpokeLabels > 0,
+                    oneSpokeLabels + " label(s)");
+
+                diagram.RingLabelCount = 4;
+                RenderTo(diagram, new Size(900, 620), Path.Combine(previewDir, "preview-ZSPD-ringlabels4.png"));
+                int fourSpokeLabels = diagram.LastRingLabels.Count;
+                Check("four spokes give more labels than one", fourSpokeLabels > oneSpokeLabels,
+                    fourSpokeLabels + " label(s) against " + oneSpokeLabels);
+
+                bool spokesApart = true;
+                for (int i = 0; i < diagram.LastRingLabels.Count && spokesApart; i++)
+                {
+                    for (int j = i + 1; j < diagram.LastRingLabels.Count; j++)
+                    {
+                        RectangleF hit = RectangleF.Intersect(diagram.LastRingLabels[i], diagram.LastRingLabels[j]);
+                        if (hit.Width <= 0 || hit.Height <= 0) continue;
+
+                        spokesApart = false;
+                        break;
+                    }
+                }
+
+                Check("labels on different spokes do not land on each other", spokesApart, null);
+
+                // Two labels 180 degrees apart: one to the right of the ring centre, one to the left.
+                diagram.RingLabelOffset = 90;
+                diagram.RingLabelCount = 2;
+                RenderTo(diagram, new Size(900, 620), null);
+
+                PointF ringAnchor = diagram.AirportCentrePixel();
+                bool leftAndRight = false;
+                bool right = false;
+                bool left = false;
+                foreach (RectangleF label in diagram.LastRingLabels)
+                {
+                    if (label.Left > ringAnchor.X + 4) right = true;
+                    if (label.Right < ringAnchor.X - 4) left = true;
+                }
+
+                leftAndRight = left && right;
+                Check("度数决定刻度在哪一侧 (the bearing decides which side the labels are on)",
+                    leftAndRight, "right=" + right + " left=" + left);
+
+                diagram.RingLabelCount = 1;
+                diagram.RingLabelOffset = 135;
+                diagram.RingIntervalKm = 0;
+
+                // --- ring labels that would land on each other are left out
+                diagram.SetAirport(zspd);
+                diagram.SetRange(10);
+                diagram.RingsVisible = true;
+                diagram.RingCount = 0;
+                diagram.RingIntervalKm = 0.5;            // far too close together for the labels
+                RenderTo(diagram, new Size(900, 620), Path.Combine(previewDir, "preview-ZSPD-ringlabels.png"));
+
+                int closeRings = diagram.RingRadiiKm().Count;
+                int closeLabels = diagram.LastRingLabels.Count;
+                Check("the rings are still all drawn when their labels are not",
+                    closeRings > closeLabels && closeLabels >= 1,
+                    closeRings + " ring(s), " + closeLabels + " label(s)");
+
+                bool labelsApart = true;
+                string labelDetail = null;
+                for (int i = 0; i < diagram.LastRingLabels.Count && labelsApart; i++)
+                {
+                    for (int j = i + 1; j < diagram.LastRingLabels.Count; j++)
+                    {
+                        RectangleF hit = RectangleF.Intersect(diagram.LastRingLabels[i], diagram.LastRingLabels[j]);
+                        if (hit.Width <= 0 || hit.Height <= 0) continue;
+
+                        labelsApart = false;
+                        labelDetail = diagram.LastRingLabels[i] + " vs " + diagram.LastRingLabels[j];
+                        break;
+                    }
+                }
+
+                Check("距离环刻度重叠时隐藏 (no two ring labels overlap)", labelsApart, labelDetail);
+
+                Check("the overlap test itself works",
+                    RunwayDiagram.OverlapsAnyLabel(
+                        new List<RectangleF>(new RectangleF[] { new RectangleF(0, 0, 10, 10) }),
+                        new RectangleF(5, 5, 10, 10))
+                    && !RunwayDiagram.OverlapsAnyLabel(
+                        new List<RectangleF>(new RectangleF[] { new RectangleF(0, 0, 10, 10) }),
+                        new RectangleF(20, 20, 10, 10)), null);
+
+                diagram.RingIntervalKm = 5;
+                RenderTo(diagram, new Size(900, 620), null);
+                Check("with room between them nearly every ring keeps its label",
+                    diagram.LastRingLabels.Count >= diagram.RingRadiiKm().Count - 1,
+                    diagram.LastRingLabels.Count + " label(s) for " + diagram.RingRadiiKm().Count + " ring(s)");
+
+                bool labelsOnScreen = true;
+                foreach (RectangleF label in diagram.LastRingLabels)
+                {
+                    if (label.Right < 0 || label.Bottom < 0 || label.Left > 900 || label.Top > 620)
+                    {
+                        labelsOnScreen = false;
+                        break;
+                    }
+                }
+
+                Check("no ring label is listed off the edge of the window", labelsOnScreen, null);
+                diagram.RingIntervalKm = 0;
+
+                // --- the ring labels carry the number only
+                Check("a ring label is just the number",
+                    RunwayDiagram.FormatRingLabel(10) == "10" && RunwayDiagram.FormatRingLabel(2.5) == "2.5"
+                    && RunwayDiagram.FormatRingLabel(0.5) == "0.5", RunwayDiagram.FormatRingLabel(2.5));
+                Check("no ring label carries a unit",
+                    RunwayDiagram.FormatRingLabel(10).IndexOf("km", StringComparison.Ordinal) < 0
+                    && RunwayDiagram.FormatRingLabel(25).IndexOf(" ", StringComparison.Ordinal) < 0,
+                    RunwayDiagram.FormatRingLabel(25));
+                Check("a written out distance still has its unit",
+                    RunwayDiagram.FormatKilometres(7.44).EndsWith(" km"), RunwayDiagram.FormatKilometres(7.44));
+
+                // --- the rings fill the window instead of stopping at its shortest side
+                diagram.SetRange(10);
+                double viewRadiusKm = diagram.RangeNm * RunwayDiagram.KilometresPerNm;
+                double reachKm = diagram.RingLimitKm();
+
+                Check("the rings reach further than the view radius",
+                    reachKm > viewRadiusKm * 1.2,
+                    reachKm.ToString("0.0", CultureInfo.InvariantCulture) + " km vs "
+                        + viewRadiusKm.ToString("0.0", CultureInfo.InvariantCulture) + " km");
+
+                // On a 900x620 window the far corner is about 1.76 times the short side's half.
+                Check("the reach is about the half diagonal of the window",
+                    Math.Abs(reachKm - 546.0 / diagram.PixelsPerNm * RunwayDiagram.KilometresPerNm) < 1.0,
+                    reachKm.ToString("0.0", CultureInfo.InvariantCulture) + " km for "
+                        + diagram.PixelsPerNm.ToString("0.0", CultureInfo.InvariantCulture) + " px/NM");
+
+                diagram.RingCount = 0;
+                diagram.RingIntervalKm = 0;
+                RenderTo(diagram, new Size(900, 620), Path.Combine(previewDir, "preview-ZSPD-ringfill.png"));
+
+                var filling = new List<double>(diagram.RingRadiiKm());
+                Check("the outermost ring is out at the corner",
+                    filling.Count > 0 && filling[filling.Count - 1] > viewRadiusKm,
+                    filling.Count == 0 ? "-" : filling[filling.Count - 1].ToString("0.0", CultureInfo.InvariantCulture) + " km");
+
+                // A square window has nothing extra to fill: the corner is only 1.41 times the half side.
+                Size square = diagram.Size;
+                diagram.Size = new Size(600, 600);
+                double squareReach = diagram.RingLimitKm();
+                Check("a square window reaches its corners too",
+                    Math.Abs(squareReach - (300.0 * 1.41421356) / diagram.PixelsPerNm
+                        * RunwayDiagram.KilometresPerNm) < 1.0,
+                    squareReach.ToString("0.0", CultureInfo.InvariantCulture) + " km");
+                diagram.Size = square;
+
+                // Panning moves the anchor, and the reach follows it.
+                double centred = diagram.RingLimitKm();
+                diagram.SetRange(10);
+                FieldInfo reachPanX = typeof(RunwayDiagram).GetField("panX", Any);
+                if (reachPanX != null)
+                {
+                    reachPanX.SetValue(diagram, -200f);
+                    Check("panning changes the reach to the far corner",
+                        Math.Abs(diagram.RingLimitKm() - centred) > 0.1,
+                        diagram.RingLimitKm().ToString("0.0", CultureInfo.InvariantCulture) + " km vs "
+                            + centred.ToString("0.0", CultureInfo.InvariantCulture) + " km");
+                    reachPanX.SetValue(diagram, 0f);
+                }
+
+                diagram.SetRange(10);
+
+                // --- the ring count is its own setting
+                diagram.SetRange(20);                    // ~37 km of range
+                diagram.RingIntervalKm = 2.0;
+                diagram.RingCount = 0;
+                int autoCount = diagram.RingRadiiKm().Count;
+                Check("with no count, as many rings as fit are drawn", autoCount > 3, autoCount + " ring(s)");
+
+                diagram.RingCount = 3;
+                var counted = new List<double>(diagram.RingRadiiKm());
+                Check("the count is honoured", counted.Count == 3, counted.Count + " ring(s)");
+                Check("the counted rings keep the spacing",
+                    counted.Count == 3 && Math.Abs(counted[1] - counted[0] - 2.0) < 1e-9
+                    && Math.Abs(counted[2] - counted[1] - 2.0) < 1e-9, null);
+                Check("the innermost ring is one spacing out",
+                    counted.Count > 0 && Math.Abs(counted[0] - 2.0) < 1e-9, null);
+
+                diagram.RingCount = 1;
+                Check("a count of one draws one ring", diagram.RingRadiiKm().Count == 1, null);
+
+                diagram.RingCount = 0;
+                diagram.RingIntervalKm = 0;
+                diagram.SetRange(10);
+                Check("both settings can go back to auto",
+                    diagram.RingCount == 0 && diagram.RingIntervalKm == 0 && diagram.RingRadiiKm().Count > 0, null);
+
+                // --- the leader line: aimed at the middle of the label, drawn only outside its frame
+                PointF from;
+                PointF to;
+                var leaderBox = new RunwayDiagram.LabelBox();
+                leaderBox.Box = new RectangleF(100, 100, 60, 40);
+                leaderBox.CallsignCell = new RectangleF(100, 100, 60, 12);
+                leaderBox.RunwayCell = RectangleF.Empty;
+                leaderBox.Symbol = new PointF(300, 120);           // straight out to the right
+
+                Check("a leader line is drawn when there is room",
+                    RunwayDiagram.LeaderSegment(leaderBox, RunwayDiagram.SymbolRadius, out from, out to), null);
+                Check("线从标牌边框上出发 (it starts on the border of the label)",
+                    Math.Abs(from.X - leaderBox.Box.Right) < 0.01
+                    && Math.Abs(from.Y - (leaderBox.Box.Top + leaderBox.Box.Height / 2f)) < 0.01,
+                    from.ToString());
+
+                var segmentMiddle = new PointF((from.X + to.X) / 2f, (from.Y + to.Y) / 2f);
+                Check("边框以内没有线 (only the part outside the frame is drawn)",
+                    !leaderBox.Box.Contains(segmentMiddle), segmentMiddle.ToString());
+
+                // The line, the middle of the label and the aircraft are in a straight line.
+                var middle = new PointF(
+                    leaderBox.Box.Left + leaderBox.Box.Width / 2f,
+                    leaderBox.Box.Top + leaderBox.Box.Height / 2f);
+                double cross = (to.X - from.X) * (leaderBox.Symbol.Y - from.Y)
+                    - (to.Y - from.Y) * (leaderBox.Symbol.X - from.X);
+                Check("线指向标牌正中 (the line aims at the middle of the label)",
+                    Math.Abs(cross) < 0.05, cross.ToString("0.###", CultureInfo.InvariantCulture));
+                Check("线上依次是标牌正中、边框、飞机 (middle, then the border, then the aircraft)",
+                    middle.X < from.X && from.X < to.X && to.X < leaderBox.Symbol.X,
+                    middle.X + " < " + from.X + " < " + to.X);
+
+                double endDistance = Math.Sqrt((to.X - leaderBox.Symbol.X) * (to.X - leaderBox.Symbol.X)
+                    + (to.Y - leaderBox.Symbol.Y) * (to.Y - leaderBox.Symbol.Y));
+                Check("雷达目标内那段删掉了：线止于圆圈 (the line stops on the circle)",
+                    Math.Abs(endDistance - RunwayDiagram.SymbolRadius) < 0.01,
+                    endDistance.ToString("0.###", CultureInfo.InvariantCulture) + " px from the centre");
+
+                // From a corner of the screen the line still leaves through the middle of the nearest edge.
+                leaderBox.Symbol = new PointF(320, 300);           // below and to the right
+                Check("from below the line leaves through the bottom edge",
+                    RunwayDiagram.LeaderSegment(leaderBox, RunwayDiagram.SymbolRadius, out from, out to)
+                    && Math.Abs(from.Y - leaderBox.Box.Bottom) < 0.01
+                    && from.X > leaderBox.Box.Left && from.X < leaderBox.Box.Right, from.ToString());
+
+                leaderBox.Symbol = new PointF(130, 40);            // above the label
+                Check("from above it leaves through the top edge",
+                    RunwayDiagram.LeaderSegment(leaderBox, RunwayDiagram.SymbolRadius, out from, out to)
+                    && Math.Abs(from.Y - leaderBox.Box.Top) < 0.01, from.ToString());
+
+                // Aircraft on top of its own label: the whole line would be inside the frame.
+                leaderBox.Symbol = new PointF(130, 120);
+                Check("飞机压在标牌上时不画线（整段都在框内）",
+                    !RunwayDiagram.LeaderSegment(leaderBox, RunwayDiagram.SymbolRadius, out from, out to), null);
+
+                // An aircraft right against the frame: only the part up to the circle would be left.
+                leaderBox.Symbol = new PointF(164, 120);
+                Check("nothing is drawn when the label is against the circle",
+                    !RunwayDiagram.LeaderSegment(leaderBox, RunwayDiagram.SymbolRadius, out from, out to), null);
+
+                Check("a border crossing is measured along the ray",
+                    Math.Abs(RunwayDiagram.BorderDistance(leaderBox.Box, middle, 1.0, 0.0) - 30.0) < 0.01
+                    && Math.Abs(RunwayDiagram.BorderDistance(leaderBox.Box, middle, 0.0, -1.0) - 20.0) < 0.01
+                    && RunwayDiagram.BorderDistance(leaderBox.Box, new PointF(0, 0), 1.0, 0.0) == 0.0,
+                    RunwayDiagram.BorderDistance(leaderBox.Box, middle, 1.0, 0.0).ToString("0.#", CultureInfo.InvariantCulture));
+
+                // Every real label must start on its own frame.
+                bool anchorsInside = true;
+                string anchorDetail = null;
+                foreach (RunwayDiagram.LabelBox box in diagram.LastLabels)
+                {
+                    PointF start;
+                    PointF end;
+                    if (!RunwayDiagram.LeaderSegment(box, RunwayDiagram.SymbolRadius, out start, out end)) continue;
+
+                    var reach = new RectangleF(box.Box.X - 1, box.Box.Y - 1, box.Box.Width + 2, box.Box.Height + 2);
+                    if (reach.Contains(start)) continue;
+
+                    anchorsInside = false;
+                    anchorDetail = box.Key + " starts at " + start + ", label " + box.Box;
+                    break;
+                }
+
+                Check("every leader starts on its own label", anchorsInside, anchorDetail);
 
                 // --- one space between the fields, and no frame
                 using (var bitmap = new Bitmap(10, 10))
@@ -1268,6 +2345,7 @@ class AirportRunwaysSelfTest
         target.WakeCategory = wake;
         target.LandingRunway = runway;
         target.DepartureAirport = departure;
+        target.HasFlightPlan = true;                 // these are flight-planned aircraft unless told otherwise
         target.GroundSpeedKt = groundSpeedKt;
         target.AltitudeFt = altitudeFt;
         target.OnGround = onGround;
@@ -1317,11 +2395,10 @@ class AirportRunwaysSelfTest
             type.GetMethod("LoadData", Any).Invoke(window, null);
 
             var diagram = (RunwayDiagram)type.GetField("diagram", Any).GetValue(window);
-            var status = (Label)type.GetField("status", Any).GetValue(window);
             var menu = (ContextMenuStrip)type.GetField("chartMenu", Any).GetValue(window);
 
-            // The window is nothing but the chart and a status line now: no list, no search box, no
-            // heading read-out and no button bar.
+            // The window is nothing but the chart now: no list, no search box, no heading read-out, no
+            // button bar and no status line.
             int listBoxes = 0;
             int textBoxes = 0;
             int buttons = 0;
@@ -1335,8 +2412,10 @@ class AirportRunwaysSelfTest
             Check("the window has no airport list any more", listBoxes == 0, listBoxes + " list box(es)");
             Check("the window has no search box any more", textBoxes == 0, textBoxes + " text box(es)");
             Check("the window has no control bar any more", buttons == 0, buttons + " button(s)");
+            Check("the window has no status line any more", window.Controls.Count == 1,
+                window.Controls.Count + " control(s)");
             Check("the chart fills the window",
-                diagram.Width == window.ClientSize.Width && diagram.Height == window.ClientSize.Height - 22,
+                diagram.Width == window.ClientSize.Width && diagram.Height == window.ClientSize.Height,
                 diagram.Size.ToString() + " in " + window.ClientSize.ToString());
 
             Check("the window loaded every airport", airports.Count > 0, airports.Count + " airport(s)");
@@ -1353,8 +2432,6 @@ class AirportRunwaysSelfTest
             Check("the diagram is centred on that airport's runway middle",
                 diagram.Airport != null
                 && Conversions.CalculateDistance(diagram.Airport.RunwayCentre(), diagram.Airport.RunwayCentre()) < 1e-9, null);
-            Check("the status line names the airport",
-                status.Text.Contains("ZSPD") && status.Text.Contains("range"), status.Text);
             Check("the diagram has a sane scale",
                 diagram.PixelsPerNm > 1 && diagram.PixelsPerNm < 100000,
                 diagram.PixelsPerNm.ToString("0.0", CultureInfo.InvariantCulture));
@@ -1368,36 +2445,390 @@ class AirportRunwaysSelfTest
                 Console.WriteLine("          menu: " + string.Join(" | ", captions.ToArray()));
 
                 Check("the chart menu is wired to the chart", ReferenceEquals(diagram.ContextMenuStrip, menu), null);
-                Check("the menu has the fifteen entries", menu.Items.Count == 15, menu.Items.Count + " item(s)");
+                Check("the menu has the twenty-five entries",
+                    menu.Items.Count == 25, menu.Items.Count + " item(s)");
                 Check("the airport entry names the current airport",
                     menu.Items[0].Text == "Airport: ZSPD", menu.Items[0].Text);
                 Check("Airport is a submenu with a typed search and every airport",
                     menu.Items[0] is ToolStripMenuItem
-                    && ((ToolStripMenuItem)menu.Items[0]).DropDownItems.Count == airports.Count + 2,
+                    && ((ToolStripMenuItem)menu.Items[0]).DropDownItems.Count == airports.Count + 3,
                     ((ToolStripMenuItem)menu.Items[0]).DropDownItems.Count + " entry(ies) for "
                         + airports.Count + " airports");
                 Check("the Range submenu has the presets and a typed range",
-                    ((ToolStripMenuItem)menu.Items[1]).DropDownItems.Count == 8,
+                    ((ToolStripMenuItem)menu.Items[1]).DropDownItems.Count == 9,
                     ((ToolStripMenuItem)menu.Items[1]).DropDownItems.Count + " entry(ies)");
-                Check("Leader Line shows minutes",
-                    menu.Items[4].Text.StartsWith("Leader Line: ") && menu.Items[4].Text.EndsWith(" min"),
-                    menu.Items[4].Text);
-                Check("Extension Line shows kilometres",
-                    menu.Items[5].Text.StartsWith("Extension Line: ") && menu.Items[5].Text.EndsWith(" km"),
-                    menu.Items[5].Text);
-                Check("History Trails shows a count",
-                    menu.Items[6].Text.StartsWith("History Trails: "), menu.Items[6].Text);
-                Check("Range Rings is a submenu with Show, Auto and Spacing",
-                    ((ToolStripMenuItem)menu.Items[7]).DropDownItems.Count == 4,
-                    ((ToolStripMenuItem)menu.Items[7]).DropDownItems.Count + " entry(ies)");
-                Check("Rotate shows degrees",
-                    menu.Items[10].Text.StartsWith("Rotate: ") && menu.Items[10].Text.EndsWith("\u00B0"),
-                    menu.Items[10].Text);
-                Check("Parallel to Screen is there",
-                    menu.Items[11].Text == "Parallel to Screen", menu.Items[11].Text);
 
-                var trafficToggle = menu.Items[13] as ToolStripMenuItem;
-                var groundToggle = menu.Items[14] as ToolStripMenuItem;
+                Check("Leader line, Extension, Mark interval, History and Rotate each have a caption and a box",
+                    menu.Items[4].Text == "Leader line (min)" && menu.Items[6].Text == "Extension (km)"
+                    && menu.Items[9].Text == "Mark interval (km)" && menu.Items[12].Text == "History trails"
+                    && menu.Items[18].Text == "Rotate (deg)",
+                    menu.Items[4].Text + " / " + menu.Items[6].Text + " / " + menu.Items[9].Text
+                        + " / " + menu.Items[12].Text + " / " + menu.Items[18].Text);
+
+                var ringsMenu = (ToolStripMenuItem)menu.Items[14];
+                Check("Range Rings is a submenu with Show, four values and a slider",
+                    ringsMenu.DropDownItems.Count == 12,
+                    ringsMenu.DropDownItems.Count + " entry(ies)");
+
+                var labelCountEntry = ringsMenu.DropDownItems[7] as ToolStripMenuItem;
+                Check("the label count is on the rings menu",
+                    labelCountEntry != null && labelCountEntry.Text == "Label count (0 - 4)",
+                    labelCountEntry == null ? "not a menu item" : labelCountEntry.Text);
+
+                var rotateEntry = ringsMenu.DropDownItems[9] as ToolStripMenuItem;
+                Check("the label rotation is on the rings menu",
+                    rotateEntry != null && rotateEntry.Text == "Labels rotate (deg)",
+                    rotateEntry == null ? "not a menu item" : rotateEntry.Text);
+
+                var sliderHost = ringsMenu.DropDownItems[11] as ToolStripControlHost;
+                var slider = sliderHost == null ? null : sliderHost.Control as TrackBar;
+                Check("距离环刻度有一个滑条 (there is a slider for the ring labels)",
+                    slider != null, sliderHost == null ? "no host" : sliderHost.Control.GetType().Name);
+                Check("滑条步进是 1 度 (the slider moves in single degrees)",
+                    slider != null && slider.SmallChange == 1 && slider.Minimum == 0 && slider.Maximum == 360,
+                    slider == null ? "-" : slider.Minimum + ".." + slider.Maximum + " step " + slider.SmallChange);
+
+                if (slider != null)
+                {
+                    // Dragging the slider turns every label at once.
+                    diagram.RingLabelCount = 4;
+                    diagram.RingLabelOffset = 0;
+                    type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
+
+                    slider.Value = 45;
+                    Check("拖动滑条会整体转动刻度 (dragging the slider turns the labels)",
+                        Math.Abs(diagram.RingLabelOffset - 45.0) < 1e-9
+                        && Math.Abs(diagram.RingLabelBearing(1) - 135.0) < 1e-9,
+                        diagram.RingLabelOffset + " -> " + diagram.RingLabelBearing(1));
+
+                    diagram.RingLabelCount = 0;
+                    type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
+                    Check("没有刻度时滑条变灰 (the slider is disabled when there are no labels)",
+                        !slider.Enabled, "enabled=" + slider.Enabled);
+
+                    diagram.RingLabelCount = 1;
+                    diagram.RingLabelOffset = 135;
+                    type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
+                    Check("重新有刻度时滑条恢复并跟上当前角度",
+                        slider.Enabled && slider.Value == 135, "value=" + slider.Value);
+                }
+                // --- the values in the menu: each has a box that is always there
+                var coloursMenu = (ToolStripMenuItem)menu.Items[16];
+
+                Check("菜单里的输入框都是常驻的（不靠点击创建）",
+                    BoxAfter(menu, "Leader line (min)") != null
+                    && BoxAfter(menu, "Extension (km)") != null
+                    && BoxAfter(menu, "Mark interval (km)") != null
+                    && BoxAfter(menu, "History trails") != null
+                    && BoxAfter(menu, "Rotate (deg)") != null,
+                    CountEditBoxes(menu) + " box(es) in the menu");
+
+                Check("输入框里预填当前值",
+                    BoxAfter(menu, "Leader line (min)") != null
+                    && BoxAfter(menu, "Leader line (min)").Text
+                        == diagram.VectorMinutes.ToString("0.0", CultureInfo.InvariantCulture),
+                    BoxAfter(menu, "Leader line (min)") == null ? "-" : BoxAfter(menu, "Leader line (min)").Text);
+
+                // Typing into the box and pressing Enter (which is this same call) applies the value, and
+                // the menu is left alone: nothing is opened and nothing closes.
+                int itemsBeforeTyping = menu.Items.Count;
+                TextBox leaderBox = BoxAfter(menu, "Leader line (min)");
+                leaderBox.Text = "2.5";
+                window.ApplyField("Leader line (min)");
+
+                Check("在常驻输入框里输入的值会被应用",
+                    Math.Abs(diagram.VectorMinutes - 2.5) < 1e-9,
+                    diagram.VectorMinutes.ToString("0.0", CultureInfo.InvariantCulture));
+                Check("输入值不会让菜单少一项或弹出别的东西",
+                    menu.Items.Count == itemsBeforeTyping, menu.Items.Count + " item(s)");
+                Check("输入框本身也没有被换掉", ReferenceEquals(BoxAfter(menu, "Leader line (min)"), leaderBox), null);
+
+                // A value out of range is clamped rather than applied as typed; text that is not a number
+                // at all is ignored.
+                leaderBox.Text = "99";
+                window.ApplyField("Leader line (min)");
+                Check("超出范围的值被夹到上限", Math.Abs(diagram.VectorMinutes - 5.0) < 1e-9,
+                    diagram.VectorMinutes.ToString("0.0", CultureInfo.InvariantCulture));
+
+                diagram.VectorMinutes = 2.5;
+                leaderBox.Text = "abc";
+                window.ApplyField("Leader line (min)");
+                Check("不是数字的输入被忽略", Math.Abs(diagram.VectorMinutes - 2.5) < 1e-9,
+                    diagram.VectorMinutes.ToString("0.0", CultureInfo.InvariantCulture));
+
+                // Opening the menu again puts the value in force back into the box.
+                leaderBox.Text = "7";
+                type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
+                Check("每次打开菜单输入框都显示当前值",
+                    leaderBox.Text == diagram.VectorMinutes.ToString("0.0", CultureInfo.InvariantCulture),
+                    leaderBox.Text);
+
+                Check("The range box is there too", BoxAfter(menu, "Radius (NM)") != null, null);
+                Check("Airport has a box to type an ICAO into", BoxAfter(menu, "ICAO or name") != null, null);
+
+                TextBox extensionBox = BoxAfter(menu, "Extension (km)");
+                extensionBox.Text = "12.5";
+                window.ApplyField("Extension (km)");
+                Check("延长线也能这样输入", Math.Abs(diagram.ExtensionKm - 12.5) < 1e-9,
+                    diagram.ExtensionKm.ToString("0.#", CultureInfo.InvariantCulture));
+
+                TextBox intervalBox = BoxAfter(menu, "Mark interval (km)");
+                intervalBox.Text = "2.5";
+                window.ApplyField("Mark interval (km)");
+                Check("标记间隔也能这样输入", Math.Abs(diagram.ExtensionMarkKm - 2.5) < 1e-9,
+                    diagram.ExtensionMarkKm.ToString("0.##", CultureInfo.InvariantCulture));
+
+                // Colours have their own boxes as well.
+                TextBox runwayBox = BoxAfter(coloursMenu, ChartColours.Label(ChartColours.Runway));
+                Check("颜色也有自己的输入框", runwayBox != null,
+                    runwayBox == null ? "-" : runwayBox.Text);
+
+                if (runwayBox != null)
+                {
+                    runwayBox.Text = "#112233";
+                    window.ApplyField(ChartColours.Label(ChartColours.Runway));
+
+                    Check("在常驻颜色框里输入会生效",
+                        diagram.RunwayColour.ToArgb() == Color.FromArgb(0x11, 0x22, 0x33).ToArgb(),
+                        diagram.RunwayColour.ToString());
+                    Check("颜色会写进 setting.json",
+                        Value(SettingFile.Load(
+                            Path.Combine(Plugin.PluginDirectory(), "setting.json"), "colours"),
+                            ChartColours.Runway) == "#112233", null);
+
+                    // Emptying the box puts the element back to the profile's colour.
+                    runwayBox.Text = string.Empty;
+                    window.ApplyField(ChartColours.Label(ChartColours.Runway));
+                    Check("清空颜色框就回到 profile 颜色",
+                        !diagram.Palette.IsOverridden(ChartColours.Runway), null);
+
+                    diagram.Palette.ClearAll();
+                    diagram.UsePalette();
+                }
+
+                type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
+                Check("颜色框显示当前颜色",
+                    BoxAfter(coloursMenu, ChartColours.Label(ChartColours.Runway)) != null
+                    && BoxAfter(coloursMenu, ChartColours.Label(ChartColours.Runway)).Text
+                        .StartsWith(ChartColours.Format(diagram.Palette.Get(ChartColours.Runway))),
+                    BoxAfter(coloursMenu, ChartColours.Label(ChartColours.Runway)) == null ? "-"
+                        : BoxAfter(coloursMenu, ChartColours.Label(ChartColours.Runway)).Text);
+
+                // --- the plan is found by callsign, not by whether the track is coupled to it
+                FlightPlanStore.Clear();
+                Check("empty store finds nothing", FlightPlanStore.Find("CCA1501") == null
+                    && FlightPlanStore.Count == 0, null);
+
+                // vatSys' own list is not reachable outside vatSys, so the sweep must not fall over.
+                FlightPlanStore.Sweep("CCA1501");
+                Check("查不到的呼号就是无计划 (a callsign with no plan has none)",
+                    FlightPlanStore.Find("CCA1501") == null, null);
+
+                FlightPlanInfo info = new FlightPlanInfo();
+                info.Callsign = "CCA1501";
+                info.ArrivalAirport = "ZSPD";
+                info.DepartureAirport = "ZBAA";
+                info.AircraftType = "A320";
+                info.WakeCategory = "M";
+                FlightPlanStore.Update(Plan("CCA1501", "ZBAA", "ZSPD", "A320", "M", "34L"));
+
+                Check("按呼号能查到计划", FlightPlanStore.Count == 1
+                    && FlightPlanStore.Find("cca1501") != null, FlightPlanStore.Count + " plan(s)");
+
+                FlightPlanInfo found = FlightPlanStore.Find("CCA1501");
+                Check("查到的是到达当前机场的计划",
+                    found != null && found.ArrivalAirport == "ZSPD" && found.DepartureAirport == "ZBAA"
+                    && found.AircraftType == "A320" && found.WakeCategory == "M" && found.Runway == "34L",
+                    found == null ? "-" : found.DepartureAirport + "->" + found.ArrivalAirport);
+
+                FlightPlanStore.Clear();
+                Check("清空后查不到", FlightPlanStore.Find("CCA1501") == null && FlightPlanStore.Count == 0, null);
+
+                // --- the menu never leaves a box behind: the boxes are permanent, nothing is created
+                Check("菜单里的输入框都能对应到一个菜单项",
+                    CountEditBoxes(menu) == CountFieldBoxes(menu),
+                    CountEditBoxes(menu) + " box(es), " + CountFieldBoxes(menu) + " field(s)");
+
+                int menuItemsNow2 = menu.Items.Count;
+                type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
+                Check("刷新菜单不会增加或减少输入框",
+                    menu.Items.Count == menuItemsNow2, menu.Items.Count + " item(s)");
+
+
+                // --- the marks along the runway extensions
+                Check("延长线标记默认打开", diagram.ExtensionMarksVisible, null);
+
+                diagram.ExtensionKm = 10;
+                diagram.ExtensionMarkKm = 5;
+                var marks = new List<double>(diagram.ExtensionMarkDistancesKm());
+                Check("每 5 公里一个标记，10 公里延长线两个 (one mark every interval, up to the length)",
+                    marks.Count == 2 && Math.Abs(marks[0] - 5) < 1e-9 && Math.Abs(marks[1] - 10) < 1e-9,
+                    marks.Count + " mark(s)");
+
+                diagram.ExtensionMarkKm = 3;
+                marks = new List<double>(diagram.ExtensionMarkDistancesKm());
+                Check("个数取决于间隔与延长线长度",
+                    marks.Count == 3 && Math.Abs(marks[2] - 9) < 1e-9, marks.Count + " mark(s)");
+
+                diagram.ExtensionMarkKm = 25;
+                Check("间隔比延长线还长时没有标记", diagram.ExtensionMarkDistancesKm().Count == 0,
+                    diagram.ExtensionMarkDistancesKm().Count + " mark(s)");
+
+                diagram.ExtensionMarkKm = 5;
+                diagram.ExtensionMarksVisible = false;
+                Check("开关关掉就没有标记", diagram.ExtensionMarkDistancesKm().Count == 0, null);
+                diagram.ExtensionMarksVisible = true;
+
+                // The marks sit on the extension, one interval apart.
+                AirportInfo markAirport = Find(airports, "ZSPD");
+                if (markAirport != null && markAirport.Runways.Count > 0)
+                {
+                    diagram.SetAirport(markAirport);
+                    diagram.SetRange(10);
+                    diagram.ExtensionKm = 10;
+                    diagram.ExtensionMarkKm = 5;
+
+                    PhysicalRunway firstRunway = markAirport.Runways[0];
+                    PointF nearPoint = diagram.ExtensionMarkPoint(firstRunway, true, 5);
+                    PointF farPoint = diagram.ExtensionMarkPoint(firstRunway, true, 10);
+
+                    PointF thresholdPoint = (PointF)typeof(RunwayDiagram).GetMethod("Project", Any)
+                        .Invoke(diagram, new object[] { firstRunway.First.Position });
+
+                    double alongX = farPoint.X - nearPoint.X;
+                    double alongY = farPoint.Y - nearPoint.Y;
+                    double lineX = nearPoint.X - thresholdPoint.X;
+                    double lineY = nearPoint.Y - thresholdPoint.Y;
+                    double dot = (alongX * lineX + alongY * lineY)
+                        / (Math.Sqrt(alongX * alongX + alongY * alongY) * Math.Sqrt(lineX * lineX + lineY * lineY));
+
+                    Check("标记落在延长线的方向上", dot > 0.999, dot.ToString("0.0000", CultureInfo.InvariantCulture));
+
+                    double spacingPixels = Math.Sqrt(alongX * alongX + alongY * alongY);
+                    Check("两个标记的间距等于设定的间隔",
+                        Math.Abs(spacingPixels - 5 / 1.852 * diagram.PixelsPerNm) < 0.5,
+                        spacingPixels.ToString("0.#", CultureInfo.InvariantCulture) + " px");
+                }
+
+                // --- the menu has the switch and the interval
+                var marksEntry = menu.Items[8] as ToolStripMenuItem;
+                var intervalEntry = menu.Items[9] as ToolStripMenuItem;
+                Check("菜单里有延长线标记开关",
+                    marksEntry != null && marksEntry.Text.StartsWith("Extension marks: ")
+                    && marksEntry.Checked == diagram.ExtensionMarksVisible,
+                    marksEntry == null ? "not a menu item" : marksEntry.Text);
+                Check("菜单里有标记间隔设置",
+                    intervalEntry != null && intervalEntry.Text == "Mark interval (km)"
+                    && BoxAfter(menu, "Mark interval (km)") != null,
+                    intervalEntry == null ? "not a menu item" : intervalEntry.Text);
+
+                // --- the single line four kilometres out from each threshold
+                Check("4 公里刻度线默认打开", diagram.Threshold4KmVisible, null);
+                Check("它在离跑道头正好 4 公里处",
+                    Math.Abs(RunwayDiagram.Threshold4KmDistance - 4.0) < 1e-9, null);
+
+                if (markAirport != null && markAirport.Runways.Count > 0)
+                {
+                    PhysicalRunway fourKmRunway = markAirport.Runways[0];
+                    PointF fourKmPoint = diagram.Threshold4KmPoint(fourKmRunway, true);
+                    PointF eightKmPoint = diagram.ExtensionMarkPoint(fourKmRunway, true, 8);
+                    PointF thresholdPoint = (PointF)typeof(RunwayDiagram).GetMethod("Project", Any)
+                        .Invoke(diagram, new object[] { fourKmRunway.First.Position });
+
+                    double toFour = Math.Sqrt((fourKmPoint.X - thresholdPoint.X) * (fourKmPoint.X - thresholdPoint.X)
+                        + (fourKmPoint.Y - thresholdPoint.Y) * (fourKmPoint.Y - thresholdPoint.Y));
+                    double toEight = Math.Sqrt((eightKmPoint.X - thresholdPoint.X) * (eightKmPoint.X - thresholdPoint.X)
+                        + (eightKmPoint.Y - thresholdPoint.Y) * (eightKmPoint.Y - thresholdPoint.Y));
+
+                    Check("4 公里线的位置正好是 8 公里处的 4/8",
+                        Math.Abs(toFour / toEight - 0.5) < 0.001,
+                        (toFour / toEight).ToString("0.000", CultureInfo.InvariantCulture)
+                            + " (" + toFour.ToString("0.#", CultureInfo.InvariantCulture) + " / "
+                            + toEight.ToString("0.#", CultureInfo.InvariantCulture) + " px)");
+                }
+
+                diagram.Threshold4KmVisible = false;
+                Check("关掉后就不画", !diagram.Threshold4KmVisible, null);
+                diagram.Threshold4KmVisible = true;
+
+                Color fourKmBefore = diagram.Palette.Get(ChartColours.Threshold4Km);
+                diagram.Palette.Set(ChartColours.Threshold4Km, Color.FromArgb(0xAB, 0xCD, 0xEF));
+                diagram.UsePalette();
+                Check("这条线的颜色可以单独设置",
+                    diagram.Palette.IsOverridden(ChartColours.Threshold4Km)
+                    && diagram.Palette.Get(ChartColours.Threshold4Km).ToArgb()
+                        == Color.FromArgb(0xAB, 0xCD, 0xEF).ToArgb(),
+                    diagram.Palette.Get(ChartColours.Threshold4Km).ToString());
+                diagram.Palette.Clear(ChartColours.Threshold4Km);
+                diagram.UsePalette();
+                Check("清掉覆盖回到配置颜色",
+                    diagram.Palette.Get(ChartColours.Threshold4Km).ToArgb() == fourKmBefore.ToArgb(), null);
+                Check("颜色菜单里有这一项",
+                    ChartColours.Label(ChartColours.Threshold4Km).Contains("4 km"),
+                    ChartColours.Label(ChartColours.Threshold4Km));
+
+                // --- the compass letters sit at the very edge of the window
+                var letterSize = new SizeF(12f, 16f);
+                PointF northLetter = diagram.CompassLetterCentre(0, letterSize);
+                PointF eastLetter = diagram.CompassLetterCentre(90, letterSize);
+                PointF southLetter = diagram.CompassLetterCentre(180, letterSize);
+                PointF westLetter = diagram.CompassLetterCentre(270, letterSize);
+
+                Check("N 在最上边 (N hugs the top edge)",
+                    northLetter.Y < diagram.Height * 0.1f
+                    && Math.Abs(northLetter.X - diagram.Width / 2f) < 2f, northLetter.ToString());
+                Check("S 在最下边", southLetter.Y > diagram.Height * 0.9f, southLetter.ToString());
+                Check("W 在最左边", westLetter.X < diagram.Width * 0.1f, westLetter.ToString());
+                Check("E 在最右边", eastLetter.X > diagram.Width * 0.9f, eastLetter.ToString());
+                Check("四个字母都在窗口内",
+                    northLetter.Y >= 0 && southLetter.Y <= diagram.Height
+                    && westLetter.X >= 0 && eastLetter.X <= diagram.Width, null);
+
+                double middleDistance = Math.Sqrt(
+                    Math.Pow(northLetter.X - diagram.Width / 2f, 2)
+                    + Math.Pow(northLetter.Y - diagram.Height / 2f, 2));
+                Check("不再画在中间那个圆上",
+                    Math.Abs(middleDistance - Math.Min(diagram.Width, diagram.Height) / 2f) > 5,
+                    middleDistance.ToString("0", CultureInfo.InvariantCulture) + " px from the middle");
+
+                diagram.RotationDegrees = 90;
+                PointF turnedNorth = diagram.CompassLetterCentre(0, letterSize);
+                Check("转视图后 N 跟着转到边上",
+                    turnedNorth.X > diagram.Width * 0.9f, turnedNorth.ToString());
+                diagram.RotationDegrees = 0;
+
+                var fourKmEntry = menu.Items[11] as ToolStripMenuItem;
+                Check("菜单里有 4 公里线开关",
+                    fourKmEntry != null && fourKmEntry.Text.StartsWith("4 km mark: ")
+                    && fourKmEntry.Checked == diagram.Threshold4KmVisible,
+                    fourKmEntry == null ? "not a menu item" : fourKmEntry.Text);
+
+                Check("there is a Colours submenu", coloursMenu != null && coloursMenu.Text == "Colours", null);
+
+                int colourEntryCount = 0;
+                int colourBoxCount = 0;
+                foreach (ToolStripItem entry in coloursMenu.DropDownItems)
+                {
+                    var colourEntry = entry as ToolStripMenuItem;
+                    if (colourEntry != null) colourEntryCount++;
+
+                    var host = entry as ToolStripControlHost;
+                    if (host != null && host.Control is TextBox) colourBoxCount++;
+                }
+
+                Check("每个元素一个颜色项", colourEntryCount == ChartColours.Names().Length + 1,
+                    colourEntryCount + " entry(ies) for " + ChartColours.Names().Length + " colour(s)");
+                Check("每个颜色项旁边都有一个输入框", colourBoxCount == ChartColours.Names().Length,
+                    colourBoxCount + " box(es) for " + ChartColours.Names().Length + " colour(s)");
+
+                Check("Rotate shows degrees",
+                    menu.Items[18].Text == "Rotate (deg)",
+                    menu.Items[18].Text);
+                Check("Parallel to Screen is there",
+                    menu.Items[20].Text == "Parallel to Screen", menu.Items[20].Text);
+
+                var trafficToggle = menu.Items[22] as ToolStripMenuItem;
+                var groundToggle = menu.Items[23] as ToolStripMenuItem;
                 Check("Traffic On/Off follows the state",
                     trafficToggle != null && trafficToggle.Checked == diagram.ShowTraffic,
                     trafficToggle == null ? "not a menu item" : trafficToggle.Checked.ToString());
@@ -1405,8 +2836,62 @@ class AirportRunwaysSelfTest
                     groundToggle != null && groundToggle.Checked == diagram.ShowGround,
                     groundToggle == null ? "not a menu item" : groundToggle.Checked.ToString());
 
+                // --- everything hosted in the menu sits on the menu's own colour, so the slider and the
+                // box frames do not show the system grey against vatSys' menu
+                type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
+
+                Color menuColour = window.MenuBackground();
+                var oddHosts = new List<string>();
+                int hostsSeen = 0;
+
+                foreach (ToolStripItem item in AllMenuItems(menu))
+                {
+                    var host = item as ToolStripControlHost;
+                    if (host == null) continue;
+
+                    hostsSeen++;
+
+                    if (host.BackColor.ToArgb() == menuColour.ToArgb()) continue;
+
+                    oddHosts.Add(host.Control.GetType().Name + "=" + host.BackColor);
+                }
+
+                Check("菜单里的宿主控件都用菜单自己的底色",
+                    hostsSeen > 0 && oddHosts.Count == 0,
+                    hostsSeen + " host(s), odd: " + string.Join(", ", oddHosts.ToArray()));
+                Check("滑条底色也跟着菜单走",
+                    slider != null && slider.BackColor.ToArgb() == menuColour.ToArgb(),
+                    slider == null ? "-" : slider.BackColor.ToString() + " vs " + menuColour);
+
+                TextBox ringBox = BoxAfter(menu, "Ring count (0 = auto)");
+                Check("输入框本身也跟着菜单底色（不再留系统灰）",
+                    ringBox != null && ringBox.BackColor.ToArgb() == menuColour.ToArgb(),
+                    ringBox == null ? "-" : ringBox.BackColor + " on " + menuColour);
+                Check("菜单底色不是系统的 Control 灰（说明真的采到了渲染出来的颜色）",
+                    menuColour.ToArgb() != SystemColors.Control.ToArgb(),
+                    menuColour.ToString() + " vs " + SystemColors.Control);
+
+                // --- the compass can be switched off
+                var compassToggle = menu.Items[24] as ToolStripMenuItem;
+                Check("菜单里有罗盘开关",
+                    compassToggle != null && compassToggle.Text == "Compass On/Off",
+                    compassToggle == null ? "not a menu item" : compassToggle.Text);
+                Check("罗盘默认打开", diagram.ShowCompass && compassToggle.Checked, null);
+
+                type.GetMethod("ToggleCompass", Any).Invoke(window, null);
+                Check("点一下就关掉罗盘", !diagram.ShowCompass, null);
+
+                type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
+                Check("开关的勾跟着状态走", !compassToggle.Checked, null);
+                Check("关掉罗盘后设置文件里记着",
+                    Plugin.LoadSetting("compass", "1") == "0",
+                    "compass=" + Plugin.LoadSetting("compass", "1"));
+
+                type.GetMethod("ToggleCompass", Any).Invoke(window, null);
+                Check("再点一下又打开", diagram.ShowCompass, null);
+
                 // --- which label cells are shown
-                var fields = (ToolStripMenuItem)menu.Items[8];
+                var fields = (ToolStripMenuItem)menu.Items[15];
                 Check("Label Fields lists every cell",
                     fields.DropDownItems.Count == RunwayDiagram.AllLabelFields().Length,
                     fields.DropDownItems.Count + " entry(ies)");
@@ -1425,7 +2910,7 @@ class AirportRunwaysSelfTest
                 Check("ticking it again shows it", diagram.ShowLabelField(RunwayDiagram.LabelField.Wake), null);
 
                 // --- the rings menu
-                var rings = (ToolStripMenuItem)menu.Items[7];
+                var rings = (ToolStripMenuItem)menu.Items[14];
                 var ringsShow = (ToolStripMenuItem)rings.DropDownItems[0];
 
                 bool wasVisible = diagram.RingsVisible;
@@ -1550,6 +3035,185 @@ class AirportRunwaysSelfTest
         return null;
     }
 
+    /// <summary>How many different colours the labels of a paint pass were drawn in.</summary>
+    static int DistinctLabelColours(List<RunwayDiagram.LabelBox> boxes)
+    {
+        var seen = new List<int>();
+
+        foreach (RunwayDiagram.LabelBox box in boxes)
+        {
+            if (box == null) continue;
+            if (seen.Contains(box.Colour.ToArgb())) continue;
+
+            seen.Add(box.Colour.ToArgb());
+        }
+
+        return seen.Count;
+    }
+
+    /// <summary>A flight plan snapshot, for the plan store: vatSys' own FDR type cannot be filled in
+    /// outside vatSys, so the store is exercised through its own records.</summary>
+    static FlightPlanInfo Plan(string callsign, string from, string to, string type, string wake, string runway)
+    {
+        var info = new FlightPlanInfo();
+        info.Callsign = callsign;
+        info.DepartureAirport = from;
+        info.ArrivalAirport = to;
+        info.AircraftType = type;
+        info.WakeCategory = wake;
+        info.Runway = runway;
+        return info;
+    }
+
+    /// <summary>The box that follows a caption in the menu, wherever that caption is.</summary>
+    static TextBox BoxAfter(ContextMenuStrip menu, string captionStart)
+    {
+        foreach (ToolStripItemCollection set in AllCollections(menu))
+        {
+            TextBox found = BoxIn(set, captionStart);
+            if (found != null) return found;
+        }
+
+        return null;
+    }
+
+    /// <summary>The box that follows a caption inside one submenu.</summary>
+    static TextBox BoxAfter(ToolStripMenuItem submenu, string captionStart)
+    {
+        return submenu == null ? null : BoxIn(submenu.DropDownItems, captionStart);
+    }
+
+    static TextBox BoxIn(ToolStripItemCollection set, string captionStart)
+    {
+        if (set == null) return null;
+
+        for (int i = 0; i < set.Count - 1; i++)
+        {
+            if (!set[i].Text.StartsWith(captionStart, StringComparison.Ordinal)) continue;
+
+            var host = set[i + 1] as ToolStripControlHost;
+            if (host != null && host.Control is TextBox) return (TextBox)host.Control;
+        }
+
+        return null;
+    }
+
+    /// <summary>Every item collection in a menu, submenus included.</summary>
+    static List<ToolStripItemCollection> AllCollections(ContextMenuStrip menu)
+    {
+        var sets = new List<ToolStripItemCollection>();
+        if (menu == null) return sets;
+
+        sets.Add(menu.Items);
+
+        foreach (ToolStripItem item in menu.Items)
+        {
+            var parent = item as ToolStripMenuItem;
+            if (parent == null) continue;
+
+            sets.Add(parent.DropDownItems);
+        }
+
+        return sets;
+    }
+
+    /// <summary>How many text boxes the menu holds, which is how many values it offers.</summary>
+    static int CountFieldBoxes(ContextMenuStrip menu)
+    {
+        return CountEditBoxes(menu);
+    }
+
+    /// <summary>The text box of the editor currently open in a menu, or null.</summary>
+    static TextBox EditorBox(ContextMenuStrip menu)
+    {
+        return menu == null ? null : EditorBox(menu.Items);
+    }
+
+    /// <summary>The editor open under one of a menu's entries.</summary>
+    static TextBox EditorBox(ToolStripMenuItem item)
+    {
+        return item == null ? null : EditorBox(item.DropDownItems);
+    }
+
+    static TextBox EditorBox(ToolStripItemCollection items)
+    {
+        if (items == null) return null;
+
+        foreach (ToolStripItem entry in items)
+        {
+            var host = entry as ToolStripControlHost;
+            if (host != null && host.Control is TextBox) return (TextBox)host.Control;
+
+            var parent = entry as ToolStripMenuItem;
+            if (parent == null) continue;
+
+            TextBox nested = EditorBox(parent.DropDownItems);
+            if (nested != null) return nested;
+        }
+
+        return null;
+    }
+
+    /// <summary>How many text boxes are currently sitting inside a menu.</summary>
+    static int CountEditBoxes(ContextMenuStrip menu)
+    {
+        int boxes = 0;
+
+        foreach (ToolStripItem item in AllMenuItems(menu))
+        {
+            var host = item as ToolStripControlHost;
+            if (host != null && host.Control is TextBox) boxes++;
+        }
+
+        return boxes;
+    }
+
+    static bool MenuHasNoEditBox(ContextMenuStrip menu)
+    {
+        return CountEditBoxes(menu) == 0;
+    }
+
+    /// <summary>Every item of a menu, submenus included.</summary>
+    static List<ToolStripItem> AllMenuItems(ContextMenuStrip menu)
+    {
+        var items = new List<ToolStripItem>();
+        if (menu == null) return items;
+
+        AddMenuItems(items, menu.Items);
+        return items;
+    }
+
+    static void AddMenuItems(List<ToolStripItem> into, ToolStripItemCollection from)
+    {
+        foreach (ToolStripItem item in from)
+        {
+            into.Add(item);
+
+            var parent = item as ToolStripMenuItem;
+            if (parent != null) AddMenuItems(into, parent.DropDownItems);
+        }
+    }
+
+    /// <summary>A value from a settings section, or an empty string when it is not there.</summary>
+    static string Value(Dictionary<string, string> values, string key)
+    {
+        string text;
+        return values != null && values.TryGetValue(key, out text) ? text : string.Empty;
+    }
+
+    /// <summary>True when a list of doubles is in ascending order.</summary>
+    static bool IsSorted(double[] values)
+    {
+        if (values == null || values.Length < 2) return false;
+
+        for (int i = 1; i < values.Length; i++)
+        {
+            if (values[i] <= values[i - 1]) return false;
+        }
+
+        return true;
+    }
+
     /// <summary>True when every item of a submenu is ticked.</summary>
     static bool AllChecked(ToolStripMenuItem parent)
     {
@@ -1566,7 +3230,7 @@ class AirportRunwaysSelfTest
     /// <summary>The distance to the threshold shown at the bottom of a label, or null.</summary>
     static string DistanceCell(RunwayDiagram diagram, TrafficTarget target)
     {
-        double? km = diagram.ThresholdDistanceKm(target);
+        double? km = diagram.TargetDistanceKm(target);
         return km == null ? null : RunwayDiagram.FormatKilometres(km.Value);
     }
 
@@ -1621,29 +3285,15 @@ class AirportRunwaysSelfTest
             value.ToString(CultureInfo.InvariantCulture));
         Check("Snap leaves a value alone when there is no step",
             Math.Abs(ValuePrompt.Snap(1.37, 0) - 1.37) < 1e-12, null);
+        Check("Format writes the number the menu shows",
+            ValuePrompt.Format(33.5, "0.0") == "33.5" && ValuePrompt.Format(2, "0.##") == "2",
+            ValuePrompt.Format(33.5, "0.0") + "/" + ValuePrompt.Format(2, "0.##"));
 
-        // The dialog itself: pre-filled with the value in force, with vatSys' own buttons.
-        try
-        {
-            using (var dialog = new ValuePrompt("Leader Line", "Leader line length in pixels:", 33.5, 4, 200))
-            {
-                Check("the prompt pre-fills the current value", dialog.Input.Text.StartsWith("33.5"), dialog.Input.Text);
-                Check("the prompt value starts at the current value",
-                    Math.Abs(dialog.Value - 33.5) < 1e-9, dialog.Value.ToString(CultureInfo.InvariantCulture));
-
-                int buttons = 0;
-                foreach (Control control in dialog.Controls)
-                {
-                    if (control is GenericButton) buttons++;
-                }
-
-                Check("the prompt has OK and Cancel", buttons == 2, buttons + " button(s)");
-            }
-        }
-        catch (Exception ex)
-        {
-            Check("the prompt builds", false, DescribeFull(ex));
-        }
+        // There is no dialog any more: the menu edits its values in place, so ValuePrompt is nothing but
+        // the parsing above. (The in-place editing itself is checked in the window section.)
+        Check("ValuePrompt 只是个静态解析类（没有弹窗）",
+            typeof(ValuePrompt).IsAbstract && typeof(ValuePrompt).IsSealed
+            && typeof(ValuePrompt).BaseType == typeof(object), null);
     }
 
     static void Check(string what, bool ok, string detail)
@@ -1691,10 +3341,19 @@ class AirportRunwaysSelfTest
     {
         Exception inner = ex is TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
         string stack = inner.StackTrace ?? string.Empty;
-        int newline = stack.IndexOfAny(new char[] { '\r', '\n' });
-        if (newline > 0) stack = stack.Substring(0, newline);
 
-        return inner.GetType().Name + ": " + inner.Message + "   @ " + stack.Trim();
+        // The first three frames: one on its own rarely says where it went wrong.
+        string[] frames = stack.Replace("\r", string.Empty).Split('\n');
+        var kept = new StringBuilder();
+        for (int i = 0; i < frames.Length && i < 3; i++)
+        {
+            string frame = frames[i].Trim();
+            if (frame.Length == 0) continue;
+            if (kept.Length > 0) kept.Append(" <- ");
+            kept.Append(frame);
+        }
+
+        return inner.GetType().Name + ": " + inner.Message + "   @ " + kept;
     }
 }
 

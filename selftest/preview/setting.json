@@ -1,0 +1,10 @@
+{
+  // Written by the AirportRunways plug-in. Colours are "#RRGGBB".
+  "misc": {
+    "Something": "value"
+  },
+  "colours": {
+    "Runway": "#040506",
+    "Traffic": "#AABBCC"
+  }
+}

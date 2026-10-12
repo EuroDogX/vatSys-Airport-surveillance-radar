@@ -1,0 +1,437 @@
+// ChartColours.cs — the colour of everything drawn on the chart, by name.
+//
+// Every entry starts as the colour the profile itself uses (see RunwayDiagram.ApplyTheme); the user can
+// override any of them from the right-click menu, and the overrides are kept in setting.json next to
+// the plug-in. Nothing here depends on vatSys, so the self test can check the parsing and the file
+// round trip on its own.
+
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Text;
+
+namespace AirportRunwaysPlugin
+{
+    internal sealed class ChartColours
+    {
+        internal const string Background = "Background";
+        internal const string Runway = "Runway";
+        internal const string ExtensionLine = "ExtensionLine";
+        internal const string ExtensionMark = "ExtensionMark";
+        internal const string Threshold4Km = "Threshold4Km";
+        internal const string DistanceRing = "DistanceRing";
+        internal const string RingNumber = "RingNumber";
+        internal const string Compass = "Compass";
+        internal const string CentreMarker = "CentreMarker";
+        internal const string RunwayNumber = "RunwayNumber";
+        internal const string Traffic = "Traffic";
+        internal const string TrafficArrival = "TrafficArrival";
+        internal const string TrafficLocal = "TrafficLocal";
+        internal const string TrafficRoundTrip = "TrafficRoundTrip";
+        internal const string TrafficNoPlan = "TrafficNoPlan";
+
+        /// <summary>Every element, in the order the menu lists them.</summary>
+        private static readonly string[] order = new string[]
+        {
+            Background,
+            Runway,
+            ExtensionLine,
+            ExtensionMark,
+            Threshold4Km,
+            DistanceRing,
+            RingNumber,
+            Compass,
+            CentreMarker,
+            RunwayNumber,
+            Traffic,
+            TrafficArrival,
+            TrafficLocal,
+            TrafficRoundTrip,
+            TrafficNoPlan
+        };
+
+        /// <summary>The name the menu shows for one element.</summary>
+        internal static string Label(string name)
+        {
+            switch (name)
+            {
+                case Background: return "Background";
+                case Runway: return "Runway";
+                case ExtensionLine: return "Extension line";
+                case ExtensionMark: return "Extension marks";
+                case Threshold4Km: return "Mark 4 km from threshold";
+                case DistanceRing: return "Distance rings";
+                case RingNumber: return "Ring numbers";
+                case Compass: return "Compass N/E/S/W";
+                case CentreMarker: return "Centre marker";
+                case RunwayNumber: return "Runway numbers";
+                case Traffic: return "Traffic (other)";
+                case TrafficArrival: return "Traffic (arriving here)";
+                case TrafficLocal: return "Traffic (departing here)";
+                case TrafficRoundTrip: return "Traffic (local, back here)";
+                default: return "Traffic (no flight plan)";
+            }
+        }
+
+        internal static string[] Names()
+        {
+            return (string[])order.Clone();
+        }
+
+        /// <summary>The colour the profile gives an element, before any override.</summary>
+        private readonly Dictionary<string, Color> themed =
+            new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>The colour the user asked for, when they have.</summary>
+        private readonly Dictionary<string, Color> chosen =
+            new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>What was asked for last, already resolved.</summary>
+        private readonly Dictionary<string, Color> effective =
+            new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Records the colour the profile gives an element and works out the effective one.</summary>
+        internal void SetThemed(string name, Color colour)
+        {
+            themed[name] = colour;
+            Resolve(name);
+        }
+
+        /// <summary>Overrides one element.</summary>
+        internal void Set(string name, Color colour)
+        {
+            chosen[name] = colour;
+            Resolve(name);
+        }
+
+        /// <summary>Drops the override, putting the element back to the profile's colour.</summary>
+        internal void Clear(string name)
+        {
+            chosen.Remove(name);
+            Resolve(name);
+        }
+
+        internal void ClearAll()
+        {
+            chosen.Clear();
+
+            foreach (string name in order) Resolve(name);
+        }
+
+        internal bool IsOverridden(string name)
+        {
+            return chosen.ContainsKey(name);
+        }
+
+        internal Color Get(string name)
+        {
+            Color colour;
+            return effective.TryGetValue(name, out colour) ? colour : Color.Empty;
+        }
+
+        private void Resolve(string name)
+        {
+            Color colour;
+
+            if (chosen.TryGetValue(name, out colour))
+            {
+                effective[name] = colour;
+                return;
+            }
+
+            effective[name] = themed.TryGetValue(name, out colour) ? colour : Color.Empty;
+        }
+
+        /// <summary>How many elements have been overridden.</summary>
+        internal int OverriddenCount
+        {
+            get { return chosen.Count; }
+        }
+
+        /// <summary>"#RRGGBB", the form the settings file and the menu both use.</summary>
+        internal static string Format(Color colour)
+        {
+            return "#"
+                + colour.R.ToString("X2", CultureInfo.InvariantCulture)
+                + colour.G.ToString("X2", CultureInfo.InvariantCulture)
+                + colour.B.ToString("X2", CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// Reads a colour the user typed: "#RRGGBB", "RRGGBB", "R,G,B", or one of a few plain names.
+        /// </summary>
+        internal static bool TryParseColour(string text, out Color colour)
+        {
+            colour = Color.Empty;
+            if (text == null) return false;
+
+            string trimmed = text.Trim();
+            if (trimmed.Length == 0) return false;
+
+            if (trimmed.StartsWith("#", StringComparison.Ordinal)) trimmed = trimmed.Substring(1);
+
+            // R,G,B
+            if (trimmed.IndexOf(',') >= 0)
+            {
+                string[] parts = trimmed.Split(',');
+                if (parts.Length != 3) return false;
+
+                int red;
+                int green;
+                int blue;
+
+                if (!TryChannel(parts[0], out red)) return false;
+                if (!TryChannel(parts[1], out green)) return false;
+                if (!TryChannel(parts[2], out blue)) return false;
+
+                colour = Color.FromArgb(red, green, blue);
+                return true;
+            }
+
+            // A named colour, for the obvious ones.
+            Color named = Color.FromName(trimmed);
+            if (named.A != 0 && (named.R != 0 || named.G != 0 || named.B != 0
+                || string.Equals(trimmed, "black", StringComparison.OrdinalIgnoreCase)))
+            {
+                colour = Color.FromArgb(named.R, named.G, named.B);
+                return true;
+            }
+
+            if (trimmed.Length != 6 && trimmed.Length != 3) return false;
+
+            if (trimmed.Length == 3)
+            {
+                trimmed = new string(new char[]
+                {
+                    trimmed[0], trimmed[0], trimmed[1], trimmed[1], trimmed[2], trimmed[2]
+                });
+            }
+
+            int value;
+            if (!int.TryParse(trimmed, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out value)) return false;
+
+            colour = Color.FromArgb((value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF);
+            return true;
+        }
+
+        private static bool TryChannel(string text, out int channel)
+        {
+            channel = 0;
+
+            int value;
+            if (!int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return false;
+            if (value < 0 || value > 255) return false;
+
+            channel = value;
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// The settings file: setting.json, one flat object of sections of key/value strings. It is written
+    /// by this plug-in and read back by it, so the reader only has to cope with what is written here —
+    /// but it still tolerates extra whitespace, comments of the // kind, and unknown keys.
+    /// </summary>
+    internal static class SettingFile
+    {
+        internal static string PathFor(string directory)
+        {
+            return Path.Combine(directory ?? ".", "setting.json");
+        }
+
+        /// <summary>Reads one section; an empty dictionary when the file or the section is missing.</summary>
+        internal static Dictionary<string, string> Load(string path, string section)
+        {
+            var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return values;
+
+            string text;
+            try
+            {
+                text = File.ReadAllText(path);
+            }
+            catch
+            {
+                return values;
+            }
+
+            string body = SectionBody(text, section);
+            if (body == null) return values;
+
+            int index = 0;
+            while (index < body.Length)
+            {
+                int keyStart = body.IndexOf('"', index);
+                if (keyStart < 0) break;
+
+                int keyEnd = body.IndexOf('"', keyStart + 1);
+                if (keyEnd < 0) break;
+
+                int colon = body.IndexOf(':', keyEnd);
+                if (colon < 0) break;
+
+                int valueStart = body.IndexOf('"', colon);
+                if (valueStart < 0) break;
+
+                // A key's value starts right after its own colon; anything further away is a different
+                // entry altogether and must not be read as this one's value.
+                if (NextNonSpace(body, colon + 1) != valueStart) break;
+
+                int valueEnd = body.IndexOf('"', valueStart + 1);
+                if (valueEnd < 0) break;
+
+                values[body.Substring(keyStart + 1, keyEnd - keyStart - 1)] =
+                    body.Substring(valueStart + 1, valueEnd - valueStart - 1);
+
+                index = valueEnd + 1;
+            }
+
+            return values;
+        }
+
+        /// <summary>The first position at or after <paramref name="at"/> that is not a space.</summary>
+        private static int NextNonSpace(string text, int at)
+        {
+            while (at < text.Length && char.IsWhiteSpace(text[at])) at++;
+            return at;
+        }
+
+        /// <summary>The text between the braces of one section, comments and all.</summary>
+        private static string SectionBody(string text, string section)
+        {
+            if (string.IsNullOrEmpty(section)) return null;
+
+            string clean = StripComments(text);
+
+            int at = clean.IndexOf("\"" + section + "\"", StringComparison.OrdinalIgnoreCase);
+            if (at < 0) return null;
+
+            int open = clean.IndexOf('{', at);
+            if (open < 0) return null;
+
+            int close = clean.IndexOf('}', open);
+            if (close < 0) return null;
+
+            return clean.Substring(open + 1, close - open - 1);
+        }
+
+        /// <summary>Drops the // comments, which may well contain quotes of their own.</summary>
+        internal static string StripComments(string text)
+        {
+            if (string.IsNullOrEmpty(text) || text.IndexOf("//", StringComparison.Ordinal) < 0) return text;
+
+            var clean = new StringBuilder();
+            foreach (string line in text.Split('\n'))
+            {
+                int comment = line.IndexOf("//", StringComparison.Ordinal);
+                clean.Append(comment < 0 ? line : line.Substring(0, comment));
+                clean.Append('\n');
+            }
+
+            return clean.ToString();
+        }
+
+        /// <summary>Writes one section, replacing whatever was there before.</summary>
+        internal static void Save(string path, string section, IDictionary<string, string> values)
+        {
+            var text = new StringBuilder();
+            text.AppendLine("{");
+            text.AppendLine("  // Written by the AirportRunways plug-in. Colours are \"#RRGGBB\".");
+
+            // Keep the colours that other sections of the file hold.
+            var others = new List<string>();
+            if (File.Exists(path))
+            {
+                try
+                {
+                    string existing = File.ReadAllText(path);
+                    foreach (string name in Sections(existing))
+                    {
+                        if (string.Equals(name, section, StringComparison.OrdinalIgnoreCase)) continue;
+                        others.Add(name);
+                    }
+
+                    foreach (string name in others)
+                    {
+                        text.AppendLine("  \"" + name + "\": {");
+                        Dictionary<string, string> kept = Load(path, name);
+                        int i = 0;
+                        foreach (KeyValuePair<string, string> pair in kept)
+                        {
+                            string comma = ++i < kept.Count ? "," : string.Empty;
+                            text.AppendLine("    \"" + pair.Key + "\": \"" + pair.Value + "\"" + comma);
+                        }
+
+                        text.AppendLine("  },");
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            text.AppendLine("  \"" + section + "\": {");
+
+            int written = 0;
+            foreach (KeyValuePair<string, string> pair in values)
+            {
+                written++;
+                string comma = written < values.Count ? "," : string.Empty;
+                text.AppendLine("    \"" + pair.Key + "\": \"" + pair.Value + "\"" + comma);
+            }
+
+            text.AppendLine("  }");
+            text.AppendLine("}");
+
+            string directory = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory)) Directory.CreateDirectory(directory);
+
+            File.WriteAllText(path, text.ToString());
+        }
+
+        /// <summary>The section names of a settings file, in the order they appear.</summary>
+        internal static List<string> Sections(string text)
+        {
+            var names = new List<string>();
+            if (string.IsNullOrEmpty(text)) return names;
+
+            string clean = StripComments(text);
+
+            int index = 0;
+            while (index < clean.Length)
+            {
+                int keyStart = clean.IndexOf('"', index);
+                if (keyStart < 0) break;
+
+                int keyEnd = clean.IndexOf('"', keyStart + 1);
+                if (keyEnd < 0) break;
+
+                int colon = clean.IndexOf(':', keyEnd);
+                if (colon < 0) break;
+
+                // The colon has to belong to this name: a value like "#AABBCC" is followed by a comma or
+                // the end of its section, never by a colon of its own.
+                if (NextNonSpace(clean, keyEnd + 1) != colon)
+                {
+                    index = keyEnd + 1;
+                    continue;
+                }
+
+                // Only a name whose value opens a brace is a section; a plain "key": "value" is not.
+                int open = NextNonSpace(clean, colon + 1);
+                if (open >= clean.Length || clean[open] != '{')
+                {
+                    index = keyEnd + 1;
+                    continue;
+                }
+
+                names.Add(clean.Substring(keyStart + 1, keyEnd - keyStart - 1));
+                index = open + 1;
+            }
+
+            return names;
+        }
+    }
+}
