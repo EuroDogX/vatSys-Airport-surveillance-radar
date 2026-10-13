@@ -26,7 +26,7 @@ using System.IO;
 using System.Xml;
 using vatsys;
 
-namespace AirportRunwaysPlugin
+namespace AerodromeRadarPlugin
 {
     /// <summary>One runway end (a threshold) as listed in Airspace.xml.</summary>
     internal sealed class RunwayEnd
@@ -107,24 +107,20 @@ namespace AirportRunwaysPlugin
         public readonly List<RunwayEnd> UnpairedEnds = new List<RunwayEnd>();
 
         /// <summary>
-        /// The point the chart is centred on.
+        /// The point the chart is centred on: the middle of the runway system, worked out as the length
+        /// weighted average of the physical runways' midpoints.
         ///
-        /// A single-runway airport is centred on the middle of that runway. An airport with several
-        /// runways is centred on its own reference position from Airspace.xml instead: the runways are
-        /// laid out around the field, so averaging them would drift the centre off the airport.
+        /// The airport's own Position from Airspace.xml is deliberately *not* used while there are
+        /// runways to average: in this dataset that point is the reference point of the primary runway,
+        /// i.e. it sits in the middle of one strip — 0.65 to 0.97 NM from the nearest threshold at every
+        /// multi-runway airport here — so a four-runway airport would be centred on one of its four
+        /// runways instead of between them. Position is only the fallback for an airport whose runway
+        /// ends do not pair up into a single strip.
         /// </summary>
         public Coordinate RunwayCentre()
         {
-            if (Runways.Count == 1)
-            {
-                Coordinate single = Runways[0].Midpoint();
-                if (single != null) return single;
-            }
+            if (Runways.Count == 0) return ReferencePoint;
 
-            if (ReferencePoint != null) return ReferencePoint;
-            if (Runways.Count == 0) return null;
-
-            // No position in the file: fall back to the length-weighted middle of the runways.
             double latRads = 0;
             double lonRads = 0;
             int count = 0;
@@ -144,7 +140,7 @@ namespace AirportRunwaysPlugin
                 count += (int)weight;
             }
 
-            if (count == 0 || totalWeight == 0) return null;
+            if (count == 0 || totalWeight == 0) return ReferencePoint;
 
             return new Coordinate(Conversions.RadiansToDegrees(latRads / count),
                 Conversions.RadiansToDegrees(lonRads / count));
@@ -186,7 +182,7 @@ namespace AirportRunwaysPlugin
 
         /// <summary>
         /// The profile's Airspace.xml. The plug-in is deployed as
-        /// &lt;profile&gt;\Plugins\AirportRunways\, so the profile folder is two levels up; the active
+        /// &lt;profile&gt;\Plugins\AerodromeRadar\, so the profile folder is two levels up; the active
         /// dataset path from vatSys' settings is the fallback.
         /// </summary>
         internal static string FindAirspaceFile(string pluginDirectory, out string note)

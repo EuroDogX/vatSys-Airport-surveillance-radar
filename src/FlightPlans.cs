@@ -11,7 +11,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using vatsys;
 
-namespace AirportRunwaysPlugin
+namespace AerodromeRadarPlugin
 {
     /// <summary>What the chart needs to know about one flight plan.</summary>
     internal sealed class FlightPlanInfo
@@ -22,6 +22,12 @@ namespace AirportRunwaysPlugin
         internal string AircraftType = string.Empty;
         internal string WakeCategory = string.Empty;
         internal string Runway = string.Empty;
+
+        /// <summary>The runway the flight is leaving from, when the plan names one.</summary>
+        internal string DepartureRunway = string.Empty;
+
+        /// <summary>The runway the flight is landing on, when the plan names one.</summary>
+        internal string LandingRunway = string.Empty;
     }
 
     internal static class FlightPlanStore
@@ -53,6 +59,8 @@ namespace AirportRunwaysPlugin
             info.AircraftType = fdr.AircraftType ?? string.Empty;
             info.WakeCategory = fdr.AircraftWake ?? string.Empty;
             info.Runway = TrafficStore.RunwayOf(fdr);
+            info.DepartureRunway = TrafficStore.DepartureRunwayOf(fdr);
+            info.LandingRunway = TrafficStore.LandingRunwayOf(fdr);
 
             Update(info);
         }
@@ -152,8 +160,8 @@ namespace AirportRunwaysPlugin
             }
             catch (Exception ex)
             {
-                AirportRunwaysPlugin.Log("could not read the flight plan list: "
-                    + AirportRunwaysPlugin.Describe(ex));
+                AerodromeRadarPlugin.Log("could not read the flight plan list: "
+                    + AerodromeRadarPlugin.Describe(ex));
             }
         }
 

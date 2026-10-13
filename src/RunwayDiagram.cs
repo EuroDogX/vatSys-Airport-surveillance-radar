@@ -18,7 +18,7 @@ using System.Text;
 using System.Windows.Forms;
 using vatsys;
 
-namespace AirportRunwaysPlugin
+namespace AerodromeRadarPlugin
 {
     /// <summary>Flat-earth projection and layout maths, kept away from the UI so it can be tested.</summary>
     internal static class DiagramGeometry
@@ -154,6 +154,12 @@ namespace AirportRunwaysPlugin
         /// <summary>Kilometres in a nautical mile — the unit the menu asks in.</summary>
         internal const double KilometresPerNm = 1.852;
 
+        /// <summary>
+        /// The height of one label row as a fraction of the text height. Below one the three rows sit
+        /// closer together than the font leading would put them, which is what keeps the label compact.
+        /// </summary>
+        internal const float LabelRowPitch = 0.78f;
+
         /// <summary>Which cells the labels show. The menu toggles these.</summary>
         internal enum LabelField
         {
@@ -168,6 +174,20 @@ namespace AirportRunwaysPlugin
 
         private const int LabelFieldCount = 7;
 
+        /// <summary>
+        /// The four kinds of flight the label switches tell apart: one that left this airport, one
+        /// inbound to it, one that is both, and one that is neither (which the chart cannot place here).
+        /// </summary>
+        [Flags]
+        internal enum TrafficKind
+        {
+            None = 0,
+            Departure = 1,
+            Arrival = 2,
+            Local = 4,
+            Other = 8
+        }
+
         private AirportInfo airport;
         private Coordinate centre;
         private double pixelsPerNm = 60;
@@ -180,10 +200,10 @@ namespace AirportRunwaysPlugin
         private bool extensionMarksVisible = true;
         private bool extensionMarkLabels = true;
         private int markNumberEvery = 1;
-        private double extensionMarkKm = 5.0;
+        private double extensionMarkKm = 2.0;
         private bool reminderVisible = true;
-        private double reminderKm = DefaultReminderKm;
-        private double reminderLengthPixels = DefaultReminderLengthPixels;
+        private double reminderKm = 4.0;
+        private double reminderLengthPixels = 15.0;
         private Color extensionMark = SystemColors.GrayText;
         private Color reminderColour = Color.Cyan;
 
@@ -208,13 +228,19 @@ namespace AirportRunwaysPlugin
         private Color traffic = Color.Yellow;
 
         /// <summary>
-        /// The four kinds of flight the chart tells apart by colour: inbound to this airport, one of our
-        /// own departures, a flight that lands back where it took off, and one with no flight plan.
+        /// The kinds of flight the chart tells apart by colour: inbound to this airport, one of our own
+        /// departures, a flight that lands back where it took off, one with no flight plan, and one that
+        /// neither leaves from nor goes to the airport on screen.
         /// </summary>
         private Color trafficArrival = Color.Cyan;
         private Color trafficLocal = Color.FromArgb(0, 0, 205);
         private Color trafficRoundTrip = Color.FromArgb(60, 220, 60);
         private Color trafficNoPlan = Color.FromArgb(255, 150, 40);
+        private Color trafficUnrelated = DefaultUnrelated;
+
+        // Which kinds of flight show the distance and the runway. All of them, until the menu says otherwise.
+        private int distanceKinds = (int)(TrafficKind.Departure | TrafficKind.Arrival | TrafficKind.Local | TrafficKind.Other);
+        private int runwayKinds = (int)(TrafficKind.Departure | TrafficKind.Arrival | TrafficKind.Local | TrafficKind.Other);
 
         private bool showTraffic = true;
         private bool compassVisible = true;
@@ -230,10 +256,11 @@ namespace AirportRunwaysPlugin
         private double leaderLength = 22.0;
         private double rotationDegrees;
 
-        private bool ringsVisible = true;
-        private double ringIntervalKm;
-        private int ringCount;
-        private int ringLabelCount = 1;
+        private bool ringsVisible;
+        private double ringIntervalKm = 10.0;
+        private int ringCount = 20;
+        private int ringLabelCount;
+        private int ringNumberEvery = 1;
 
         /// <summary>Where the first ring label spoke points; the rest follow it around the circle.</summary>
         private double ringLabelOffset = 135.0;
@@ -282,6 +309,13 @@ namespace AirportRunwaysPlugin
             /// <summary>The first row cells, which is where the label's own corners sit.</summary>
             public RectangleF CallsignCell;
             public RectangleF RunwayCell;
+
+            /// <summary>
+            /// Where the second cell of the second row was drawn. The callsign row lines its fields up;
+            /// every other row sits tight against its first cell, so this is normally left of the
+            /// runway cell — which is what keeps the label narrow.
+            /// </summary>
+            public float SecondRowCellX = float.NaN;
         }
 
         /// <summary>Radius of the circle drawn around each aircraft, in pixels.</summary>
@@ -361,7 +395,7 @@ namespace AirportRunwaysPlugin
             switch (field)
             {
                 case LabelField.Callsign: return "Callsign";
-                case LabelField.LandingRunway: return "Landing runway";
+                case LabelField.LandingRunway: return "Runway";
                 case LabelField.Type: return "Aircraft type";
                 case LabelField.Wake: return "Wake category";
                 case LabelField.Altitude: return "Altitude";
@@ -445,7 +479,7 @@ namespace AirportRunwaysPlugin
         internal const int MaximumRingCount = 24;
 
         /// <summary>How many spokes carry ring labels at most.</summary>
-        internal const int MaximumRingLabelCount = 24;
+        internal const int MaximumRingLabelCount = 8;
 
         /// <summary>
         /// How many of those spokes are used, 0 to <see cref="MaximumRingLabelCount"/>. Each one carries
@@ -462,24 +496,104 @@ namespace AirportRunwaysPlugin
         }
 
         /// <summary>
-        /// How far apart those spokes are, in degrees: the same thing as the count, said the other way
-        /// round. Reading it gives 360 divided by the count (0 when there are none); setting it picks the
-        /// count that comes closest, so "every 30 degrees" means twelve of them.
+        /// How often a ring writes its distance: 1 puts a number on every ring, 2 on every second one,
+        /// and so on. The rings themselves are always drawn.
         /// </summary>
-        internal double RingLabelEveryDeg
+        internal int RingNumberEvery
         {
-            get { return ringLabelCount <= 0 ? 0.0 : 360.0 / ringLabelCount; }
-            set
-            {
-                if (value <= 0)
-                {
-                    RingLabelCount = 0;
-                    return;
-                }
+            get { return ringNumberEvery; }
+            set { ringNumberEvery = value <= 0 ? 1 : Math.Min(20, value); Invalidate(); }
+        }
 
-                int wanted = (int)Math.Round(360.0 / Math.Max(1.0, Math.Min(360.0, value)));
-                RingLabelCount = Math.Max(1, Math.Min(MaximumRingLabelCount, wanted));
+        /// <summary>Whether the ring at this 1-based position (counted from the centre) is numbered.</summary>
+        internal bool RingShowsNumber(int ringIndex)
+        {
+            if (ringLabelCount <= 0) return false;
+            if (ringNumberEvery <= 0) return false;
+
+            return ringIndex % ringNumberEvery == 0;
+        }
+
+        /// <summary>
+        /// Which kind of flight a track is: one that left here, one inbound, one that is both, or one that
+        /// is neither and so cannot be placed on this chart at all.
+        /// </summary>
+        internal TrafficKind KindOf(TrafficTarget target)
+        {
+            if (target == null || airport == null) return TrafficKind.Other;
+
+            string from = target.DepartureAirport ?? string.Empty;
+            string to = target.ArrivalAirport ?? string.Empty;
+
+            bool departs = from.Length > 0 && string.Equals(from, airport.Icao, StringComparison.OrdinalIgnoreCase);
+            bool arrives = to.Length > 0 && string.Equals(to, airport.Icao, StringComparison.OrdinalIgnoreCase);
+
+            if (departs && arrives) return TrafficKind.Local;
+            if (departs) return TrafficKind.Departure;
+            if (arrives) return TrafficKind.Arrival;
+
+            return TrafficKind.Other;
+        }
+
+        /// <summary>The kinds that show the distance in the label, as a mask.</summary>
+        internal int DistanceKindMask
+        {
+            get { return distanceKinds; }
+            set { distanceKinds = value; Invalidate(); }
+        }
+
+        /// <summary>The kinds that show the runway in the label, as a mask.</summary>
+        internal int RunwayKindMask
+        {
+            get { return runwayKinds; }
+            set { runwayKinds = value; Invalidate(); }
+        }
+
+        /// <summary>The kinds of flight the label switches cover, in menu order.</summary>
+        internal static TrafficKind[] AllTrafficKinds()
+        {
+            return new TrafficKind[]
+            {
+                TrafficKind.Departure, TrafficKind.Arrival, TrafficKind.Local, TrafficKind.Other
+            };
+        }
+
+        /// <summary>What a kind is called in the menu.</summary>
+        internal static string KindName(TrafficKind kind)
+        {
+            switch (kind)
+            {
+                case TrafficKind.Departure: return "Departures";
+                case TrafficKind.Arrival: return "Arrivals";
+                case TrafficKind.Local: return "Local";
+                default: return "Other";
             }
+        }
+
+        /// <summary>Whether this kind of flight shows the distance.</summary>
+        internal bool ShowsDistance(TrafficKind kind)
+        {
+            return (distanceKinds & (int)kind) != 0;
+        }
+
+        /// <summary>Whether this kind of flight shows the runway.</summary>
+        internal bool ShowsRunway(TrafficKind kind)
+        {
+            return (runwayKinds & (int)kind) != 0;
+        }
+
+        /// <summary>Turns the distance on or off for one kind of flight.</summary>
+        internal void SetShowsDistance(TrafficKind kind, bool show)
+        {
+            distanceKinds = show ? distanceKinds | (int)kind : distanceKinds & ~(int)kind;
+            Invalidate();
+        }
+
+        /// <summary>Turns the runway on or off for one kind of flight.</summary>
+        internal void SetShowsRunway(TrafficKind kind, bool show)
+        {
+            runwayKinds = show ? runwayKinds | (int)kind : runwayKinds & ~(int)kind;
+            Invalidate();
         }
 
         /// <summary>
@@ -810,6 +924,7 @@ namespace AirportRunwaysPlugin
             trafficLocal = colours.Get(ChartColours.TrafficLocal);
             trafficRoundTrip = colours.Get(ChartColours.TrafficRoundTrip);
             trafficNoPlan = colours.Get(ChartColours.TrafficNoPlan);
+            trafficUnrelated = colours.Get(ChartColours.TrafficUnrelated);
 
             dim = compass;
 
@@ -851,6 +966,7 @@ namespace AirportRunwaysPlugin
                 Brighten(ThemeColour(Colours.Identities.Announced, Color.FromArgb(0, 0, 205)), BrightnessBoost));
             colours.SetThemed(ChartColours.TrafficRoundTrip, DefaultRoundTrip);
             colours.SetThemed(ChartColours.TrafficNoPlan, DefaultNoPlan);
+            colours.SetThemed(ChartColours.TrafficUnrelated, DefaultUnrelated);
 
             UsePalette();
 
@@ -887,6 +1003,7 @@ namespace AirportRunwaysPlugin
             colours.SetThemed(ChartColours.TrafficLocal, Brighten(localTrafficColour, BrightnessBoost));
             colours.SetThemed(ChartColours.TrafficRoundTrip, DefaultRoundTrip);
             colours.SetThemed(ChartColours.TrafficNoPlan, DefaultNoPlan);
+            colours.SetThemed(ChartColours.TrafficUnrelated, DefaultUnrelated);
 
             UsePalette();
         }
@@ -894,6 +1011,9 @@ namespace AirportRunwaysPlugin
         /// <summary>Green for a flight that lands back where it took off, orange for one with no plan.</summary>
         internal static readonly Color DefaultRoundTrip = Color.FromArgb(60, 220, 60);
         internal static readonly Color DefaultNoPlan = Color.FromArgb(255, 150, 40);
+
+        /// <summary>Grey for a flight that neither leaves from nor goes to the airport on screen.</summary>
+        internal static readonly Color DefaultUnrelated = Color.FromArgb(150, 150, 150);
 
         /// <summary>How far the drawing colours are lifted towards white.</summary>
         internal const double BrightnessBoost = 0.35;
@@ -980,13 +1100,18 @@ namespace AirportRunwaysPlugin
             get { return trafficNoPlan; }
         }
 
+        /// <summary>The colour for a flight that neither leaves from nor goes to the airport on screen.</summary>
+        internal Color UnrelatedTrafficColour
+        {
+            get { return trafficUnrelated; }
+        }
+
         /// <summary>
         /// The colour of one aircraft.
         ///
-        /// Orange when there is no flight plan at all, green when the flight lands back where it took
-        /// off (a local detail), blue when it departed from the airport on screen, cyan when it is
-        /// inbound to it, and yellow for everything else. A coasting track is dimmed whichever colour
-        /// it is.
+        /// Orange when there is no flight plan at all; grey when the flight neither departs from nor
+        /// arrives at the airport on screen; green when it lands back where it took off; blue when it
+        /// departed from this airport; cyan when it is inbound to it.
         /// </summary>
         internal Color BaseTrafficColour(TrafficTarget target)
         {
@@ -996,6 +1121,14 @@ namespace AirportRunwaysPlugin
 
             string from = target.DepartureAirport ?? string.Empty;
             string to = target.ArrivalAirport ?? string.Empty;
+
+            // Nothing to do with the airport on screen: ADEP and ADES both name somewhere else.
+            if (airport != null && from.Length > 0 && to.Length > 0
+                && !string.Equals(from, airport.Icao, StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(to, airport.Icao, StringComparison.OrdinalIgnoreCase))
+            {
+                return trafficUnrelated;
+            }
 
             // A flight that lands back where it took off is a local one, whether or not that is here.
             if (from.Length > 0 && string.Equals(from, to, StringComparison.OrdinalIgnoreCase))
@@ -1012,12 +1145,7 @@ namespace AirportRunwaysPlugin
             return traffic;
         }
 
-        /// <summary>As above, with the dimming the ASD applies to a coasting track.</summary>
-        internal Color TargetColour(TrafficTarget target)
-        {
-            Color colour = BaseTrafficColour(target);
-            return target != null && target.Coasting ? Color.FromArgb(150, colour) : colour;
-        }
+
 
         /// <summary>MMI.VelocityVectors, clamped the way the ASD clamps it (1 to 5 minutes).</summary>
         internal static double DefaultVectorMinutes()
@@ -1568,8 +1696,12 @@ namespace AirportRunwaysPlugin
                 {
                     double bearing = RingLabelBearing(spoke);
 
-                    foreach (double radiusKm in radii)
+                    for (int ring = 0; ring < radii.Count; ring++)
                     {
+                        // The distance is written on every n-th ring, counted from the centre outward.
+                        if (!RingShowsNumber(ring + 1)) continue;
+
+                        double radiusKm = radii[ring];
                         float pixels = (float)(KilometresToNm(radiusKm) * pixelsPerNm);
                         if (pixels < 2f) continue;
 
@@ -1859,6 +1991,7 @@ namespace AirportRunwaysPlugin
                 if (!showGround && target.OnGround) continue;
                 if (!AltitudeVisible(target.AltitudeFt)) continue;
 
+
                 PointF at = Project(target.Position);
                 if (at.IsEmpty) continue;
                 if (!OnScreen(at)) continue;
@@ -1881,11 +2014,9 @@ namespace AirportRunwaysPlugin
         {
             if (now.IsEmpty) return;
 
-            // The symbol, trail and prediction are dimmed while a track is coasting, the way the ASD
-            // dims them. The label text is not: a coasting track comes and goes every sweep, and text
-            // that keeps changing brightness is hard to read.
-            Color colour = TargetColour(target);
-            Color labelColour = BaseTrafficColour(target);
+            // One colour per aircraft, from its flight plan; vatSys' own data is taken as it comes.
+            Color colour = BaseTrafficColour(target);
+            Color labelColour = colour;
 
             DrawHistory(g, target, colour);
             DrawPrediction(g, target, colour);
@@ -1903,33 +2034,79 @@ namespace AirportRunwaysPlugin
         }
 
         /// <summary>
-        /// The label: up to four rows of two cells.
+        /// The label: three rows, the second one carrying the distance after the wake category.
         ///
         ///     callsign        landing runway
-        ///     aircraft type   wake category
+        ///     aircraft type   wake category   distance
         ///     altitude        speed
-        ///     distance
         ///
-        /// Which fields appear comes from the right-click menu. Cells are separated by a single space.
-        /// A label the user dragged keeps its offset; the rest are placed by trying the candidate
-        /// offsets in turn and taking the first that does not sit on a label already placed, so traffic
-        /// on final and on the ground does not print its labels on top of each other.
+        /// Which fields appear comes from the right-click menu. The callsign row lines its two fields up;
+        /// every other row puts its fields one after another, so the label stays narrow. A label the user
+        /// dragged keeps its offset; the rest are placed by trying the candidate offsets in turn and
+        /// taking the first that does not sit on a label already placed, so traffic on final and on the
+        /// ground does not print its labels on top of each other.
         /// </summary>
+        /// <summary>
+        /// The runway named in the label. A flight that left this airport is shown the runway it is
+        /// leaving from (while it is still on the ground, or when it is not also inbound); a flight
+        /// inbound here is shown the runway it will land on.
+        /// </summary>
+        internal string RunwayText(TrafficTarget target, TrafficKind kind)
+        {
+            if (target == null) return null;
+            if (!ShowLabelField(LabelField.LandingRunway)) return null;
+            if (!ShowsRunway(kind)) return null;
+
+            bool departsHere = kind == TrafficKind.Departure
+                || (kind == TrafficKind.Local && Departs(target));
+            bool arrivesHere = kind == TrafficKind.Arrival
+                || (kind == TrafficKind.Local && Arrives(target));
+
+            // A local flight still on the ground is taking off; once airborne it is inbound.
+            if (departsHere && (!arrivesHere || target.OnGround))
+                return FirstRunway(target.DepartureRunway, target.LandingRunway);
+
+            return FirstRunway(target.LandingRunway, target.DepartureRunway);
+        }
+
+        private bool Departs(TrafficTarget target)
+        {
+            return airport != null && target.DepartureAirport != null
+                && string.Equals(target.DepartureAirport, airport.Icao, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private bool Arrives(TrafficTarget target)
+        {
+            return airport != null && target.ArrivalAirport != null
+                && string.Equals(target.ArrivalAirport, airport.Icao, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string FirstRunway(string first, string second)
+        {
+            if (!string.IsNullOrEmpty(first)) return first;
+            return string.IsNullOrEmpty(second) ? null : second;
+        }
+
         private void DrawLabel(Graphics g, Font font, Font smallFont, TrafficTarget target, PointF now, Color colour)
         {
-            double? distanceKm = ShowLabelField(LabelField.Distance) ? TargetDistanceKm(target) : null;
+            TrafficKind kind = KindOf(target);
+
+            double? distanceKm = ShowLabelField(LabelField.Distance) && ShowsDistance(kind)
+                ? TargetDistanceKm(target)
+                : null;
 
             string[][] cells = new string[][]
             {
                 new string[]
                 {
                     ShowLabelField(LabelField.Callsign) ? target.Label : null,
-                    ShowLabelField(LabelField.LandingRunway) ? target.LandingRunway : null
+                    RunwayText(target, kind)
                 },
                 new string[]
                 {
                     ShowLabelField(LabelField.Type) ? target.AircraftType : null,
-                    ShowLabelField(LabelField.Wake) ? target.WakeCategory : null
+                    ShowLabelField(LabelField.Wake) ? target.WakeCategory : null,
+                    distanceKm == null ? null : FormatKilometres(distanceKm.Value)
                 },
                 new string[]
                 {
@@ -1938,24 +2115,27 @@ namespace AirportRunwaysPlugin
                         ? LevelTextWithTrend(target.AltitudeFt, target.OnGround, target.VerticalSpeedFpm)
                         : null,
                     ShowLabelField(LabelField.Speed) ? target.SpeedText : null
-                },
-                new string[]
-                {
-                    distanceKm == null ? null : FormatKilometres(distanceKm.Value),
-                    null
                 }
             };
 
             SizeF[][] sizes = new SizeF[cells.Length][];
-            float columnOne = 0;
-            float columnTwo = 0;
+            float callsignColumn = 0;
             float height = 0;
+
+            // One space between two fields, and no frame around the label.
+            float gap = SmallestGap(g, font, smallFont);
+
+            // The callsign row lines its two fields up as a little table; every other row puts its
+            // fields one after another, so the label stays narrow. The box is as wide as the widest row,
+            // which is normally the callsign row.
+            var rowWidth = new float[cells.Length];
 
             for (int row = 0; row < cells.Length; row++)
             {
                 Font rowFont = row == 0 ? font : smallFont;
                 sizes[row] = new SizeF[cells[row].Length];
                 bool rowUsed = false;
+                float used = 0;
 
                 for (int column = 0; column < cells[row].Length; column++)
                 {
@@ -1963,16 +2143,22 @@ namespace AirportRunwaysPlugin
                     if (string.IsNullOrEmpty(cells[row][column])) continue;
 
                     rowUsed = true;
-                    if (column == 0) columnOne = Math.Max(columnOne, sizes[row][column].Width);
-                    else columnTwo = Math.Max(columnTwo, sizes[row][column].Width);
+                    used += sizes[row][column].Width;
                 }
 
-                if (rowUsed) height += sizes[row][0].Height;
+                if (!rowUsed) continue;
+
+                if (row == 0 && sizes[0].Length > 0) callsignColumn = sizes[0][0].Width;
+
+                height += sizes[row][0].Height * LabelRowPitch;
+                rowWidth[row] = used + gap * (CountCells(cells[row]) - 1);
             }
 
-            // One space between the fields, and no frame around the label.
-            float gap = SmallestGap(g, font, smallFont);
-            float width = columnOne + (columnTwo > 0 ? gap + columnTwo : 0);
+            if (rowWidth.Length > 0 && !string.IsNullOrEmpty(cells[0][1]))
+                rowWidth[0] = callsignColumn + gap + sizes[0][1].Width;
+
+            float width = 0;
+            for (int row = 0; row < rowWidth.Length; row++) width = Math.Max(width, rowWidth[row]);
 
             if (width <= 0 || height <= 0) return;
 
@@ -1990,11 +2176,14 @@ namespace AirportRunwaysPlugin
             // The cells of the first row, so the leader line knows where to attach: the right hand
             // corner of the landing runway when the label sits left of the aircraft, the left hand
             // corner of the callsign when it sits right of it.
-            float firstRowHeight = sizes[0][0].Height;
+            float firstRowHeight = sizes[0][0].Height * LabelRowPitch;
             placement.CallsignCell = new RectangleF(box.X, box.Y, Math.Max(1f, sizes[0][0].Width), firstRowHeight);
             placement.RunwayCell = string.IsNullOrEmpty(cells[0][1])
                 ? RectangleF.Empty
-                : new RectangleF(box.X + columnOne + gap, box.Y, sizes[0][1].Width, firstRowHeight);
+                : new RectangleF(box.X + callsignColumn + gap, box.Y, sizes[0][1].Width, firstRowHeight);
+
+            if (cells.Length > 1 && !string.IsNullOrEmpty(cells[1][1]))
+                placement.SecondRowCellX = box.X + sizes[1][0].Width + gap;
 
             labels.Add(placement);
 
@@ -2004,27 +2193,48 @@ namespace AirportRunwaysPlugin
 
                 for (int row = 0; row < cells.Length; row++)
                 {
-                    if (string.IsNullOrEmpty(cells[row][0]) && (cells[row].Length < 2 || string.IsNullOrEmpty(cells[row][1])))
-                        continue;
+                    int used = CountCells(cells[row]);
+                    if (used == 0) continue;
 
                     Font rowFont = row == 0 ? font : smallFont;
-                    float rowHeight = sizes[row][0].Height;
+                    float rowHeight = sizes[row][0].Height * LabelRowPitch;
+                    float x = box.X;
 
                     for (int column = 0; column < cells[row].Length; column++)
                     {
                         string text = cells[row][column];
                         if (string.IsNullOrEmpty(text)) continue;
 
-                        float x = column == 0
-                            ? box.X
-                            : box.X + columnOne + gap;
+                        // The callsign row keeps its two fields lined up; the rest sit side by side,
+                        // each one right after the field before it.
+                        if (column > 0)
+                        {
+                            x = row == 0
+                                ? box.X + callsignColumn + gap
+                                : x + gap;
+                        }
 
                         g.DrawString(text, rowFont, brush, x, y + (rowHeight - sizes[row][column].Height) / 2f);
+
+                        if (row != 0) x += sizes[row][column].Width;
                     }
 
                     y += rowHeight;
                 }
             }
+        }
+
+        /// <summary>How many fields of a label row actually hold something.</summary>
+        private static int CountCells(string[] row)
+        {
+            int used = 0;
+
+            foreach (string text in row)
+            {
+                if (!string.IsNullOrEmpty(text)) used++;
+            }
+
+            return used;
         }
 
         /// <summary>The width of a single space in the label fonts — the gap between two fields.</summary>
@@ -2254,7 +2464,10 @@ namespace AirportRunwaysPlugin
             return best == double.MaxValue ? 0.0 : best;
         }
 
-        /// <summary>The history trail from RadarTrack.PositionHistory, newest brightest.</summary>
+        /// <summary>
+        /// The history trail from RadarTrack.PositionHistory. All the dots are drawn in the aircraft's
+        /// colour and at full strength: they are not faded with age.
+        /// </summary>
         private void DrawHistory(Graphics g, TrafficTarget target, Color colour)
         {
             if (historyDots <= 0 || target.History == null || target.History.Length == 0) return;
@@ -2262,18 +2475,16 @@ namespace AirportRunwaysPlugin
             int count = Math.Min(historyDots, target.History.Length);
             int first = target.History.Length - count;
 
-            for (int i = 0; i < count; i++)
+            using (var brush = new SolidBrush(colour))
             {
-                TrackPoint point = target.History[first + i];
-                if (point == null || point.Position == null) continue;
-
-                PointF at = Project(point.Position);
-                int age = count - i;                                  // 1 = newest
-                int alpha = Math.Max(70, 210 - age * 16);
-                float radius = age <= 2 ? 2.1f : 1.7f;
-
-                using (var brush = new SolidBrush(Color.FromArgb(alpha, colour)))
+                for (int i = 0; i < count; i++)
                 {
+                    TrackPoint point = target.History[first + i];
+                    if (point == null || point.Position == null) continue;
+
+                    PointF at = Project(point.Position);
+                    float radius = i >= count - 2 ? 2.1f : 1.7f;       // the newest two a little larger
+
                     g.FillEllipse(brush, at.X - radius, at.Y - radius, radius * 2, radius * 2);
                 }
             }

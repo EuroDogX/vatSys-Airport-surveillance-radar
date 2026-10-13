@@ -5,7 +5,7 @@
 //     RadarTrack.LatLong          current position
 //     RadarTrack.Heading          track angle (true)
 //     RadarTrack.GroundSpeed      knots
-//     RadarTrack.CorrectedAltitude, VerticalSpeed, OnGround, Coasting
+//     RadarTrack.CorrectedAltitude, VerticalSpeed, OnGround
 //     RadarTrack.PositionHistory  the history trail (vatSys keeps the last ~10 points)
 //     RadarTrack.CoupledFDR       the flight plan, for the callsign
 //     RadarTrack.ActualAircraft   the network pilot, for the callsign and the transponder code
@@ -21,7 +21,7 @@ using System;
 using System.Collections.Generic;
 using vatsys;
 
-namespace AirportRunwaysPlugin
+namespace AerodromeRadarPlugin
 {
     /// <summary>One point of the history trail.</summary>
     internal sealed class TrackPoint
@@ -43,12 +43,14 @@ namespace AirportRunwaysPlugin
         public double VerticalSpeedFpm;
         public int AltitudeFt;
         public bool OnGround;
-        public bool Coasting;
         public DateTime UpdatedUtc;
         public TrackPoint[] History = new TrackPoint[0];
 
         // The three extra label cells, all from the coupled flight plan.
         public string LandingRunway = string.Empty;
+
+        /// <summary>The runway it is leaving from, for a label on a flight that just departed.</summary>
+        public string DepartureRunway = string.Empty;
         public string AircraftType = string.Empty;
         public string WakeCategory = string.Empty;
 
@@ -131,7 +133,6 @@ namespace AirportRunwaysPlugin
                 target.VerticalSpeedFpm = track.VerticalSpeed;
                 target.AltitudeFt = track.CorrectedAltitude;
                 target.OnGround = track.OnGround;
-                target.Coasting = track.Coasting;
                 target.UpdatedUtc = DateTime.UtcNow;
 
                 string callsign = null;
@@ -146,7 +147,8 @@ namespace AirportRunwaysPlugin
                 if (plan != null)
                 {
                     target.HasFlightPlan = true;
-                    target.LandingRunway = plan.Runway;
+                    target.LandingRunway = plan.LandingRunway.Length > 0 ? plan.LandingRunway : plan.Runway;
+                    target.DepartureRunway = plan.DepartureRunway;
                     target.AircraftType = plan.AircraftType;
                     target.WakeCategory = plan.WakeCategory;
                     target.DepartureAirport = plan.DepartureAirport;
@@ -157,7 +159,8 @@ namespace AirportRunwaysPlugin
                 if (track.CoupledFDR != null)
                 {
                     target.HasFlightPlan = true;
-                    target.LandingRunway = RunwayOf(track.CoupledFDR);
+                    target.LandingRunway = LandingRunwayOf(track.CoupledFDR);
+                    target.DepartureRunway = DepartureRunwayOf(track.CoupledFDR);
                     target.AircraftType = track.CoupledFDR.AircraftType ?? target.AircraftType;
                     target.WakeCategory = track.CoupledFDR.AircraftWake ?? target.WakeCategory;
                     target.DepartureAirport = track.CoupledFDR.DepAirport ?? target.DepartureAirport;
@@ -172,7 +175,7 @@ namespace AirportRunwaysPlugin
             }
             catch (Exception ex)
             {
-                AirportRunwaysPlugin.Log("could not read a radar track: " + AirportRunwaysPlugin.Describe(ex));
+                AerodromeRadarPlugin.Log("could not read a radar track: " + AerodromeRadarPlugin.Describe(ex));
             }
         }
 
@@ -184,15 +187,33 @@ namespace AirportRunwaysPlugin
         /// </summary>
         internal static string RunwayOf(FDP2.FDR fdr)
         {
+            string landing = LandingRunwayOf(fdr);
+            return landing.Length > 0 ? landing : DepartureRunwayOf(fdr);
+        }
+
+        /// <summary>The runway the flight lands on, falling back to the one it leaves from.</summary>
+        internal static string LandingRunwayOf(FDP2.FDR fdr)
+        {
+            return RunwayName(fdr, true);
+        }
+
+        /// <summary>The runway the flight leaves from, falling back to the one it lands on.</summary>
+        internal static string DepartureRunwayOf(FDP2.FDR fdr)
+        {
+            return RunwayName(fdr, false);
+        }
+
+        private static string RunwayName(FDP2.FDR fdr, bool arrivalFirst)
+        {
             if (fdr == null) return string.Empty;
 
             try
             {
-                if (fdr.ArrivalRunway != null && !string.IsNullOrEmpty(fdr.ArrivalRunway.Name))
-                    return fdr.ArrivalRunway.Name;
+                string arrival = fdr.ArrivalRunway == null ? string.Empty : fdr.ArrivalRunway.Name;
+                string departure = fdr.DepartureRunway == null ? string.Empty : fdr.DepartureRunway.Name;
 
-                if (fdr.DepartureRunway != null && !string.IsNullOrEmpty(fdr.DepartureRunway.Name))
-                    return fdr.DepartureRunway.Name;
+                if (arrivalFirst) return arrival.Length > 0 ? arrival : departure;
+                return departure.Length > 0 ? departure : arrival;
             }
             catch
             {
@@ -239,7 +260,7 @@ namespace AirportRunwaysPlugin
             }
             catch (Exception ex)
             {
-                AirportRunwaysPlugin.Log("could not read the track history: " + AirportRunwaysPlugin.Describe(ex));
+                AerodromeRadarPlugin.Log("could not read the track history: " + AerodromeRadarPlugin.Describe(ex));
             }
 
             if (points.Count > MaxHistoryPoints) points.RemoveRange(0, points.Count - MaxHistoryPoints);

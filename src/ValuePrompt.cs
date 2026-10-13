@@ -6,7 +6,7 @@
 using System;
 using System.Globalization;
 
-namespace AirportRunwaysPlugin
+namespace AerodromeRadarPlugin
 {
     internal static class ValuePrompt
     {

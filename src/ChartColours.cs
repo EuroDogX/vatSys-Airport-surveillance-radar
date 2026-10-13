@@ -1,7 +1,7 @@
 // ChartColours.cs — the colour of everything drawn on the chart, by name.
 //
 // Every entry starts as the colour the profile itself uses (see RunwayDiagram.ApplyTheme); the user can
-// override any of them from the right-click menu, and the overrides are kept in setting.json next to
+// override any of them from the right-click menu, and everything is kept in settings.json next to
 // the plug-in. Nothing here depends on vatSys, so the self test can check the parsing and the file
 // round trip on its own.
 
@@ -12,7 +12,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 
-namespace AirportRunwaysPlugin
+namespace AerodromeRadarPlugin
 {
     internal sealed class ChartColours
     {
@@ -31,6 +31,7 @@ namespace AirportRunwaysPlugin
         internal const string TrafficLocal = "TrafficLocal";
         internal const string TrafficRoundTrip = "TrafficRoundTrip";
         internal const string TrafficNoPlan = "TrafficNoPlan";
+        internal const string TrafficUnrelated = "TrafficUnrelated";
 
         /// <summary>Every element, in the order the menu lists them.</summary>
         private static readonly string[] order = new string[]
@@ -49,7 +50,8 @@ namespace AirportRunwaysPlugin
             TrafficArrival,
             TrafficLocal,
             TrafficRoundTrip,
-            TrafficNoPlan
+            TrafficNoPlan,
+            TrafficUnrelated
         };
 
         /// <summary>The name the menu shows for one element.</summary>
@@ -71,7 +73,9 @@ namespace AirportRunwaysPlugin
                 case TrafficArrival: return "Traffic (arriving here)";
                 case TrafficLocal: return "Traffic (departing here)";
                 case TrafficRoundTrip: return "Traffic (local, back here)";
-                default: return "Traffic (no flight plan)";
+                case TrafficNoPlan: return "Traffic (no flight plan)";
+                case TrafficUnrelated: return "Traffic (not this airport)";
+                default: return name;
             }
         }
 
@@ -230,13 +234,21 @@ namespace AirportRunwaysPlugin
     }
 
     /// <summary>
-    /// The settings file: setting.json, one flat object of sections of key/value strings. It is written
-    /// by this plug-in and read back by it, so the reader only has to cope with what is written here —
-    /// but it still tolerates extra whitespace, comments of the // kind, and unknown keys.
+    /// The settings file: settings.json, one flat object of sections of key/value strings. It holds the
+    /// menu settings and the colour overrides, and it is only ever written by this plug-in and read back
+    /// by it, so the reader only has to cope with what is written here — but it still tolerates extra
+    /// whitespace, comments of the // kind, and unknown keys.
     /// </summary>
     internal static class SettingFile
     {
+        /// <summary>The one file every setting lives in, next to the DLL.</summary>
         internal static string PathFor(string directory)
+        {
+            return Path.Combine(directory ?? ".", "settings.json");
+        }
+
+        /// <summary>The file the colours used to live in; read once so an existing choice is not lost.</summary>
+        internal static string LegacyPathFor(string directory)
         {
             return Path.Combine(directory ?? ".", "setting.json");
         }
@@ -338,7 +350,7 @@ namespace AirportRunwaysPlugin
         {
             var text = new StringBuilder();
             text.AppendLine("{");
-            text.AppendLine("  // Written by the AirportRunways plug-in. Colours are \"#RRGGBB\".");
+            text.AppendLine("  // Written by the Aerodrome Radar plug-in. Sections: settings, colours (\"#RRGGBB\").");
 
             // Keep the colours that other sections of the file hold.
             var others = new List<string>();

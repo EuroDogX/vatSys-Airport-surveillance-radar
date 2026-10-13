@@ -1,13 +1,13 @@
-﻿<#
-    Builds and runs AirportRunwaysSelfTest.exe.
+<#
+    Builds and runs AerodromeRadarSelfTest.exe.
 
     The test loads vatSys.exe the way the plug-in does inside vatSys (32-bit process, vatSys.exe next
     to the test binary) and checks the reflection recipe against the installed vatSys build, including
     a live ASDControlDX round trip. It does not start vatSys.
 
     Layout it needs:
-        selftest\            AirportRunwaysSelfTest.cs
-        dist\                AirportRunways.dll        (built by ..\build.ps1)
+        selftest\            AerodromeRadarSelfTest.cs
+        dist\                AerodromeRadar.dll        (built by ..\build.ps1)
 
     Usage:
         powershell -ExecutionPolicy Bypass -File .\run-selftest.ps1
@@ -30,7 +30,7 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $here
 $bin = Join-Path $here 'bin'
 
-# The test compiles against dist\AirportRunways.dll, so a stale build would be tested. -Rebuild runs
+# The test compiles against dist\AerodromeRadar.dll, so a stale build would be tested. -Rebuild runs
 # ..\build.ps1 first; without it, the current dist\ is used as-is.
 if ($Rebuild) {
     Write-Host "rebuilding the plug-in ..."
@@ -60,10 +60,10 @@ if ($csc -match '(\\Microsoft\.NET\\Framework(?:64)?\\v4\.0\.30319)\\csc\.exe$')
 
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 
-$pluginDll = Join-Path $root 'dist\AirportRunways.dll'
-if (-not (Test-Path $pluginDll)) { throw "AirportRunways.dll not built yet. Run ..\build.ps1 first." }
+$pluginDll = Join-Path $root 'dist\AerodromeRadar.dll'
+if (-not (Test-Path $pluginDll)) { throw "AerodromeRadar.dll not built yet. Run ..\build.ps1 first." }
 
-Copy-Item $pluginDll (Join-Path $bin 'AirportRunways.dll') -Force
+Copy-Item $pluginDll (Join-Path $bin 'AerodromeRadar.dll') -Force
 Copy-Item (Join-Path $VatSysBin 'vatSys.exe') (Join-Path $bin 'vatSys.exe') -Force
 foreach ($extra in 'vatSys.exe.config', 'vatSys.xml') {
     $source = Join-Path $VatSysBin $extra
@@ -94,25 +94,25 @@ $references = @(
     (Join-Path $framework 'System.Windows.Forms.dll'),
     (Join-Path $framework 'System.ComponentModel.Composition.dll'),
     (Join-Path $VatSysBin 'vatSys.exe'),
-    (Join-Path $bin 'AirportRunways.dll')
+    (Join-Path $bin 'AerodromeRadar.dll')
 )
 
 foreach ($reference in $references) {
     if (-not (Test-Path $reference)) { throw "Missing reference: $reference" }
 }
 
-$exe = Join-Path $bin 'AirportRunwaysSelfTest.exe'
+$exe = Join-Path $bin 'AerodromeRadarSelfTest.exe'
 $arguments = @(
     '/nologo',
     '/target:exe',
     '/langversion:5',
     '/platform:x86',
-    '/main:AirportRunwaysSelfTest',
+    '/main:AerodromeRadarSelfTest',
     '/debug:pdbonly',
     "/out:$exe"
 )
 $arguments += ($references | ForEach-Object { "/reference:$_" })
-$arguments += (Join-Path $here 'AirportRunwaysSelfTest.cs')
+$arguments += (Join-Path $here 'AerodromeRadarSelfTest.cs')
 
 Write-Host "csc    : $csc"
 Write-Host "plugin : $pluginDll"
@@ -144,7 +144,7 @@ foreach ($file in (Get-ChildItem -LiteralPath $RunDir -Recurse -File)) {
     if ($streams | Where-Object { $_.Stream -eq 'Zone.Identifier' }) { Unblock-File -LiteralPath $file.FullName }
 }
 
-$testExe = Join-Path $runBin 'AirportRunwaysSelfTest.exe'
+$testExe = Join-Path $runBin 'AerodromeRadarSelfTest.exe'
 
 # The profile that has airports in it (the test can find one itself, but naming it makes the run
 # reproducible); the preview PNGs go next to the plug-in so they are easy to look at.

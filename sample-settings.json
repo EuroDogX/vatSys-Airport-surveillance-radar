@@ -1,0 +1,47 @@
+{
+  // Written by the Aerodrome Radar plug-in. Sections: settings, colours ("#RRGGBB").
+  "settings": {
+    "extension": "50",
+    "extmarks": "1",
+    "markinterval": "2",
+    "marklabels": "1",
+    "markevery": "1",
+    "reminder": "1",
+    "reminderkm": "4",
+    "reminderlen": "15",
+    "rings": "0",
+    "ringspacing": "10",
+    "ringcount": "20",
+    "ringlabels": "1",
+    "ringoffset": "135",
+    "ringnumberevery": "1",
+    "vector": "1.0",
+    "dots": "5",
+    "rotation": "0.0",
+    "range": "100",
+    "labelfields": "1111111",
+    "distancekinds": "6",
+    "runwaykinds": "7",
+    "traffic": "1",
+    "ground": "0",
+    "compass": "1",
+    "ontop": "0",
+    "hideabove": "0",
+    "hidebelow": "0"
+  },
+  "colours": {
+    "Background": "#1B1C1C",
+    "ExtensionLine": "#808080",
+    "ExtensionMark": "#464747",
+    "Threshold4Km": "#AE0404",
+    "DistanceRing": "#545556",
+    "RingNumber": "#545556",
+    "Compass": "#FFFFFF",
+    "CentreMarker": "#545556",
+    "RunwayNumber": "#A3A2A2",
+    "Traffic": "#D0D0CD",
+    "TrafficArrival": "#FAEF3B",
+    "TrafficLocal": "#00B4FF",
+    "TrafficNoPlan": "#FF9C37"
+  }
+}
