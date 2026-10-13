@@ -61,7 +61,7 @@ namespace AirportRunwaysPlugin
                 case Runway: return "Runway";
                 case ExtensionLine: return "Extension line";
                 case ExtensionMark: return "Extension marks";
-                case Threshold4Km: return "Mark 4 km from threshold";
+                case Threshold4Km: return "Reminder line";
                 case DistanceRing: return "Distance rings";
                 case RingNumber: return "Ring numbers";
                 case Compass: return "Compass N/E/S/W";

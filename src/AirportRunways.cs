@@ -15,10 +15,12 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.Composition;
+using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 using vatsys;
@@ -407,19 +409,22 @@ namespace AirportRunwaysPlugin
         private ContextMenuStrip chartMenu;
 
         private ToolStripMenuItem airportRoot;
-        private ToolStripMenuItem rangeRoot;
         private ToolStripMenuItem fitItem;
         private ToolStripMenuItem leaderItem;
         private ToolStripMenuItem extensionItem;
         private ToolStripMenuItem extensionMarksItem;
         private ToolStripMenuItem extensionMarkIntervalItem;
-        private ToolStripMenuItem fourKmItem;
+        private ToolStripMenuItem markLabelsItem;
+        private ToolStripMenuItem reminderItem;
+        private ToolStripMenuItem reminderKmItem;
+        private ToolStripMenuItem reminderLengthItem;
         private ToolStripMenuItem historyItem;
         private ToolStripMenuItem ringsRoot;
         private ToolStripMenuItem ringsShowItem;
         private ToolStripMenuItem ringsCountItem;
         private ToolStripMenuItem ringsIntervalItem;
         private ToolStripMenuItem ringsLabelCountItem;
+        private ToolStripMenuItem ringsLabelEveryItem;
         private ToolStripMenuItem ringsLabelRotateItem;
         private TrackBar ringsLabelSlider;
         private ToolStripControlHost ringsLabelHost;
@@ -428,7 +433,6 @@ namespace AirportRunwaysPlugin
         // Every value in the menu, each with its own box; they are created once and reused.
         private readonly List<MenuField> menuFields = new List<MenuField>();
         private ToolStripMenuItem airportField;
-        private ToolStripMenuItem rangeField;
         private bool fillingFields;
         private ToolStripMenuItem fieldsRoot;
         private ToolStripMenuItem coloursRoot;
@@ -439,6 +443,10 @@ namespace AirportRunwaysPlugin
         private ToolStripMenuItem trafficItem;
         private ToolStripMenuItem groundItem;
         private ToolStripMenuItem compassItem;
+        private ToolStripMenuItem alwaysOnTopItem;
+        private ToolStripMenuItem markEveryItem;
+        private ToolStripMenuItem hideAboveItem;
+        private ToolStripMenuItem hideBelowItem;
 
         private List<AirportInfo> airports = new List<AirportInfo>();
         private string dataNote;
@@ -481,8 +489,26 @@ namespace AirportRunwaysPlugin
             Controls.Add(diagram);
 
             Load += delegate { LoadData(); };
-            VisibleChanged += delegate { if (Visible) trafficTimer.Start(); else trafficTimer.Stop(); };
-            FormClosed += delegate { trafficTimer.Stop(); trafficTimer.Dispose(); };
+            VisibleChanged += delegate
+            {
+                if (Visible) trafficTimer.Start();
+                else trafficTimer.Stop();
+
+                // The poll only runs while the window is on screen.
+                StartOrStopAlwaysOnTop();
+            };
+
+            FormClosed += delegate
+            {
+                trafficTimer.Stop();
+                trafficTimer.Dispose();
+
+                if (alwaysOnTopTimer != null)
+                {
+                    alwaysOnTopTimer.Stop();
+                    alwaysOnTopTimer.Dispose();
+                }
+            };
         }
 
         // ------------------------------------------------------------------ the right-click menu
@@ -494,7 +520,6 @@ namespace AirportRunwaysPlugin
             chartMenu.Opening += delegate { RefreshChartMenu(); };
 
             airportRoot = new ToolStripMenuItem("Airport");
-            rangeRoot = new ToolStripMenuItem("Range");
 
             fitItem = new ToolStripMenuItem("Fit");
             fitItem.Click += delegate { diagram.Fit(); Repaint(); };
@@ -536,7 +561,8 @@ namespace AirportRunwaysPlugin
                 delegate(string text)
                 {
                     double value;
-                    if (!NumberInRange(text, 0.1, 50, 0.1, out value)) return;
+                    // Whole kilometres: one mark per kilometre is the finest the menu asks for.
+                    if (!NumberInRange(text, 1, 50, 1, out value)) return;
 
                     diagram.ExtensionMarkKm = value;
                     AirportRunwaysPlugin.SaveSetting("markinterval",
@@ -544,9 +570,26 @@ namespace AirportRunwaysPlugin
                     Repaint();
                 });
 
-            fourKmItem = new ToolStripMenuItem("4 km mark");
-            fourKmItem.CheckOnClick = false;
-            fourKmItem.Click += delegate { ToggleFourKmMark(); };
+            markLabelsItem = new ToolStripMenuItem("Mark distances");
+            markLabelsItem.CheckOnClick = false;
+            markLabelsItem.Click += delegate { ToggleMarkLabels(); };
+
+            reminderItem = new ToolStripMenuItem("Reminder line");
+            reminderItem.CheckOnClick = false;
+            reminderItem.Click += delegate { ToggleReminderLine(); };
+
+            reminderKmItem = AddField(null, "Reminder line (km)", 60,
+                delegate { return ValuePrompt.Format(diagram.ReminderKm, "0.##"); },
+                delegate(string text)
+                {
+                    double value;
+                    if (!NumberInRange(text, 0.1, 50, 0.1, out value)) return;
+
+                    diagram.ReminderKm = value;
+                    AirportRunwaysPlugin.SaveSetting("reminderkm",
+                        diagram.ReminderKm.ToString("0.##", CultureInfo.InvariantCulture));
+                    Repaint();
+                });
 
             historyItem = AddField(null, "History trails", 60,
                 delegate { return diagram.HistoryDots.ToString(CultureInfo.InvariantCulture); },
@@ -604,7 +647,7 @@ namespace AirportRunwaysPlugin
                     Repaint();
                 });
 
-            ringsLabelCountItem = AddField(null, "Label count (0 - 4)", 60,
+            ringsLabelCountItem = AddField(null, "Label count (0 = off)", 60,
                 delegate { return diagram.RingLabelCount.ToString(CultureInfo.InvariantCulture); },
                 delegate(string text)
                 {
@@ -617,12 +660,27 @@ namespace AirportRunwaysPlugin
                     Repaint();
                 });
 
+            // The same thing said the other way round: the angle between one ring label and the next.
+            ringsLabelEveryItem = AddField(null, "Label every (deg)", 60,
+                delegate { return ValuePrompt.Format(diagram.RingLabelEveryDeg, "0.#"); },
+                delegate(string text)
+                {
+                    double value;
+                    if (!NumberInRange(text, 0, 360, 1, out value)) return;
+
+                    diagram.RingLabelEveryDeg = value;
+                    AirportRunwaysPlugin.SaveSetting("ringlabels",
+                        diagram.RingLabelCount.ToString(CultureInfo.InvariantCulture));
+                    Repaint();
+                });
+
             ringsRoot.DropDownItems.Add(ringsShowItem);
             ringsRoot.DropDownItems.Add(new ToolStripSeparator());
             AddFieldTo(ringsRoot.DropDownItems, FieldFor("Ring count (0 = auto)"));
             AddFieldTo(ringsRoot.DropDownItems, FieldFor("Spacing km (0 = auto)"));
             ringsRoot.DropDownItems.Add(new ToolStripSeparator());
-            AddFieldTo(ringsRoot.DropDownItems, FieldFor("Label count (0 - 4)"));
+            AddFieldTo(ringsRoot.DropDownItems, FieldFor("Label count (0 = off)"));
+            AddFieldTo(ringsRoot.DropDownItems, FieldFor("Label every (deg)"));
             AddFieldTo(ringsRoot.DropDownItems, FieldFor("Labels rotate (deg)"));
 
             // One slider for all of them as well, for dragging the whole set round.
@@ -689,8 +747,19 @@ namespace AirportRunwaysPlugin
 
             parallelItem = new ToolStripMenuItem("Parallel to Screen");
             parallelItem.ToolTipText =
-                "turn the view so the northward runway extension runs along the bottom, pointing right";
-            parallelItem.Click += delegate { AlignParallelToScreen(); };
+                "turn the view so the runway runs along a screen edge";
+
+            string[] directions = new string[] { "Pointing up", "Pointing right", "Pointing down", "Pointing left" };
+            double[] screenBearings = new double[] { 0, 90, 180, 270 };
+
+            for (int i = 0; i < directions.Length; i++)
+            {
+                double wanted = screenBearings[i];
+
+                var direction = new ToolStripMenuItem(directions[i]);
+                direction.Click += delegate { AlignParallelToScreen(wanted); };
+                parallelItem.DropDownItems.Add(direction);
+            }
 
             trafficItem = new ToolStripMenuItem("Traffic On/Off");
             trafficItem.CheckOnClick = false;
@@ -704,15 +773,70 @@ namespace AirportRunwaysPlugin
             compassItem.CheckOnClick = false;
             compassItem.Click += delegate { ToggleCompass(); };
 
+            alwaysOnTopItem = new ToolStripMenuItem("Always on top");
+            alwaysOnTopItem.CheckOnClick = false;
+            alwaysOnTopItem.ToolTipText =
+                "keep this window above vatSys' other windows, without making it a topmost window";
+            alwaysOnTopItem.Click += delegate { ToggleAlwaysOnTop(); };
+
+            // How often the distance is written along an extension: 1 = every mark.
+            markEveryItem = AddField(null, "Number every (marks)", 60,
+                delegate { return diagram.MarkNumberEvery.ToString(CultureInfo.InvariantCulture); },
+                delegate(string text)
+                {
+                    double value;
+                    if (!NumberInRange(text, 0, 20, 1, out value)) return;
+
+                    diagram.MarkNumberEvery = (int)Math.Round(value);
+                    AirportRunwaysPlugin.SaveSetting("markevery",
+                        diagram.MarkNumberEvery.ToString(CultureInfo.InvariantCulture));
+                    Repaint();
+                });
+
+            // How long the reminder line is, in pixels across the extension.
+            reminderLengthItem = AddField(null, "Reminder length (px)", 60,
+                delegate { return ValuePrompt.Format(diagram.ReminderLengthPixels, "0.#"); },
+                delegate(string text)
+                {
+                    double value;
+                    if (!NumberInRange(text, 4, 60, 1, out value)) return;
+
+                    diagram.ReminderLengthPixels = value;
+                    AirportRunwaysPlugin.SaveSetting("reminderlen",
+                        diagram.ReminderLengthPixels.ToString("0.#", CultureInfo.InvariantCulture));
+                    Repaint();
+                });
+
+            // The two altitude filters are separate, so both can be in force at once.
+            hideAboveItem = AddField(null, "Hide above ft (blank = off)", 70,
+                delegate
+                {
+                    return diagram.HideAboveFt > 0
+                        ? diagram.HideAboveFt.ToString("0", CultureInfo.InvariantCulture)
+                        : string.Empty;
+                },
+                delegate(string text) { SetAltitudeFilter(true, text); });
+
+            hideBelowItem = AddField(null, "Hide below ft (blank = off)", 70,
+                delegate
+                {
+                    return diagram.HideBelowFt > 0
+                        ? diagram.HideBelowFt.ToString("0", CultureInfo.InvariantCulture)
+                        : string.Empty;
+                },
+                delegate(string text) { SetAltitudeFilter(false, text); });
+
             chartMenu.Items.Add(airportRoot);
-            chartMenu.Items.Add(rangeRoot);
             chartMenu.Items.Add(fitItem);
             chartMenu.Items.Add(new ToolStripSeparator());
             AddFieldTo(chartMenu.Items, FieldFor("Leader line (min)"));
             AddFieldTo(chartMenu.Items, FieldFor("Extension (km)"));
             chartMenu.Items.Add(extensionMarksItem);
             AddFieldTo(chartMenu.Items, FieldFor("Mark interval (km)"));
-            chartMenu.Items.Add(fourKmItem);
+            chartMenu.Items.Add(markLabelsItem);
+            chartMenu.Items.Add(reminderItem);
+            AddFieldTo(chartMenu.Items, FieldFor("Reminder line (km)"));
+            AddFieldTo(chartMenu.Items, FieldFor("Reminder length (px)"));
             AddFieldTo(chartMenu.Items, FieldFor("History trails"));
             chartMenu.Items.Add(ringsRoot);
             chartMenu.Items.Add(fieldsRoot);
@@ -724,6 +848,10 @@ namespace AirportRunwaysPlugin
             chartMenu.Items.Add(trafficItem);
             chartMenu.Items.Add(groundItem);
             chartMenu.Items.Add(compassItem);
+            AddFieldTo(chartMenu.Items, FieldFor("Number every (marks)"));
+            chartMenu.Items.Add(alwaysOnTopItem);
+            AddFieldTo(chartMenu.Items, FieldFor("Hide above ft (blank = off)"));
+            AddFieldTo(chartMenu.Items, FieldFor("Hide below ft (blank = off)"));
 
             diagram.ContextMenuStrip = chartMenu;
 
@@ -806,43 +934,6 @@ namespace AirportRunwaysPlugin
             SelectAirport(match.Icao);
         }
 
-        /// <summary>The range buttons of old, now a submenu.</summary>
-        private void BuildRangeItems()
-        {
-            if (rangeRoot.DropDownItems.Count > 0) return;
-
-            string[] ranges = new string[] { "0.5", "1", "2", "5", "10", "20" };
-            foreach (string range in ranges)
-            {
-                double nm;
-                if (!double.TryParse(range, NumberStyles.Float, CultureInfo.InvariantCulture, out nm)) continue;
-
-                double wanted = nm;
-                var item = new ToolStripMenuItem(range + " NM");
-                item.Click += delegate { SetRange(wanted); };
-                rangeRoot.DropDownItems.Add(item);
-            }
-
-            rangeRoot.DropDownItems.Add(new ToolStripSeparator());
-
-            // Or type the radius in nautical miles.
-            rangeField = AddField(rangeRoot.DropDownItems, "Radius (NM)", 60,
-                delegate { return ValuePrompt.Format(diagram.RangeNm, "0.##"); },
-                delegate(string text)
-                {
-                    double value;
-                    if (!NumberInRange(text, 0.1, 200, 0.1, out value)) return;
-
-                    SetRange(value);
-                });
-        }
-
-        private void SetRange(double nm)
-        {
-            diagram.SetRange(nm);
-            AirportRunwaysPlugin.SaveSetting("range", nm.ToString("0.##", CultureInfo.InvariantCulture));
-            Repaint();
-        }
 
         private void ToggleRings()
         {
@@ -909,7 +1000,6 @@ namespace AirportRunwaysPlugin
         private void RefreshChartMenu()
         {
             BuildAirportItems();
-            BuildRangeItems();
 
             airportRoot.Text = diagram.Airport == null ? "Airport: -" : "Airport: " + diagram.Airport.Icao;
 
@@ -925,8 +1015,12 @@ namespace AirportRunwaysPlugin
             extensionMarksItem.Text = "Extension marks: " + (diagram.ExtensionMarksVisible ? "on" : "off")
                 + " (" + diagram.ExtensionMarkDistancesKm().Count + " per side)";
 
-            fourKmItem.Checked = diagram.Threshold4KmVisible;
-            fourKmItem.Text = "4 km mark: " + (diagram.Threshold4KmVisible ? "on" : "off");
+            markLabelsItem.Checked = diagram.ExtensionMarkLabels;
+            markLabelsItem.Text = "Mark distances: " + (diagram.ExtensionMarkLabels ? "on" : "off");
+
+            reminderItem.Checked = diagram.ReminderLine;
+            reminderItem.Text = "Reminder line: " + (diagram.ReminderLine ? "on" : "off")
+                + (diagram.ReminderDrawn() ? string.Empty : " (hidden)");
 
             ringsShowItem.Checked = diagram.RingsVisible;
 
@@ -969,6 +1063,8 @@ namespace AirportRunwaysPlugin
             trafficItem.Checked = diagram.ShowTraffic;
             groundItem.Checked = diagram.ShowGround;
             compassItem.Checked = diagram.ShowCompass;
+            alwaysOnTopItem.Checked = alwaysOnTop;
+            alwaysOnTopItem.Text = "Always on top: " + (alwaysOnTop ? "on" : "off");
 
             // The colours: each entry marks the ones the user changed.
             if (colourItems != null)
@@ -990,18 +1086,47 @@ namespace AirportRunwaysPlugin
         }
 
         /// <summary>
-        /// Turns the view so the extension of the runway end pointing north lies along the bottom of
-        /// the screen towards the right.
+        /// Turns the view so the runway runs parallel to a screen edge, pointing the way asked for:
+        /// 0° up, 90° right, 180° down, 270° left.
         /// </summary>
-        private void AlignParallelToScreen()
+        private void AlignParallelToScreen(double screenBearingDeg)
         {
-            if (!diagram.AlignParallelToScreen())
+            if (!diagram.AlignParallelToScreen(screenBearingDeg))
             {
                 AirportRunwaysPlugin.Log("Parallel to Screen: no runway to align to");
                 return;
             }
 
             AirportRunwaysPlugin.SaveSetting("rotation", diagram.RotationDegrees.ToString("0.0", CultureInfo.InvariantCulture));
+            Repaint();
+        }
+
+        /// <summary>
+        /// Hides aircraft above or below a level. An empty box turns that filter off; the two filters do
+        /// not interfere, so both can be set at once.
+        /// </summary>
+        private void SetAltitudeFilter(bool above, string text)
+        {
+            double feet = 0;
+
+            string typed = text == null ? string.Empty : text.Trim();
+            if (typed.Length > 0)
+            {
+                // Feet to the nearest ten: the ones digit carries into the tens.
+                if (!NumberInRange(typed, 100, 60000, 10, out feet)) return;
+            }
+
+            if (above)
+            {
+                diagram.HideAboveFt = feet;
+                AirportRunwaysPlugin.SaveSetting("hideabove", feet.ToString("0", CultureInfo.InvariantCulture));
+            }
+            else
+            {
+                diagram.HideBelowFt = feet;
+                AirportRunwaysPlugin.SaveSetting("hidebelow", feet.ToString("0", CultureInfo.InvariantCulture));
+            }
+
             Repaint();
         }
 
@@ -1015,13 +1140,23 @@ namespace AirportRunwaysPlugin
             Repaint();
         }
 
-        /// <summary>The single line four kilometres out from every threshold: on or off.</summary>
-        private void ToggleFourKmMark()
+        /// <summary>The distance written beside each mark on the extensions: on or off.</summary>
+        private void ToggleMarkLabels()
         {
-            diagram.Threshold4KmVisible = !diagram.Threshold4KmVisible;
-            fourKmItem.Checked = diagram.Threshold4KmVisible;
+            diagram.ExtensionMarkLabels = !diagram.ExtensionMarkLabels;
+            markLabelsItem.Checked = diagram.ExtensionMarkLabels;
 
-            AirportRunwaysPlugin.SaveSetting("fourkm", diagram.Threshold4KmVisible ? "1" : "0");
+            AirportRunwaysPlugin.SaveSetting("marklabels", diagram.ExtensionMarkLabels ? "1" : "0");
+            Repaint();
+        }
+
+        /// <summary>The extra line out along the extensions, at whatever distance is set: on or off.</summary>
+        private void ToggleReminderLine()
+        {
+            diagram.ReminderLine = !diagram.ReminderLine;
+            reminderItem.Checked = diagram.ReminderLine;
+
+            AirportRunwaysPlugin.SaveSetting("reminder", diagram.ReminderLine ? "1" : "0");
             Repaint();
         }
 
@@ -1143,6 +1278,103 @@ namespace AirportRunwaysPlugin
 
             AirportRunwaysPlugin.SaveSetting("compass", diagram.ShowCompass ? "1" : "0");
             Repaint();
+        }
+
+        // ------------------------------------------------------------------ always on top
+
+        // Never TopMost: vatSys' own windows are ordinary windows, and a topmost one of ours would float
+        // above every other application on the desktop. Instead the window is lifted back to the top of
+        // the *normal* z-order band whenever one of vatSys' windows has got in front of it — so it stays
+        // above vatSys, and vatSys as a whole stays where it belongs on the desktop.
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y,
+            int width, int height, uint flags);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr hWnd, uint command);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+        private const uint GwHwndPrev = 3;
+        private const uint SwpNoSize = 0x0001;
+        private const uint SwpNoMove = 0x0002;
+        private const uint SwpNoActivate = 0x0010;
+        private static readonly IntPtr HwndTop = IntPtr.Zero;
+
+        private Timer alwaysOnTopTimer;
+        private bool alwaysOnTop = true;
+
+        /// <summary>Always on top: on or off. Read by the poll, so the self test can drive it.</summary>
+        internal bool AlwaysOnTop
+        {
+            get { return alwaysOnTop; }
+        }
+
+        /// <summary>Starts or stops the poll that keeps this window above vatSys' other windows.</summary>
+        private void ToggleAlwaysOnTop()
+        {
+            alwaysOnTop = !alwaysOnTop;
+            alwaysOnTopItem.Checked = alwaysOnTop;
+
+            AirportRunwaysPlugin.SaveSetting("ontop", alwaysOnTop ? "1" : "0");
+            StartOrStopAlwaysOnTop();
+        }
+
+        private void StartOrStopAlwaysOnTop()
+        {
+            if (alwaysOnTopTimer == null)
+            {
+                alwaysOnTopTimer = new Timer();
+                alwaysOnTopTimer.Interval = 200;
+                alwaysOnTopTimer.Tick += delegate { KeepAboveVatSys(); };
+            }
+
+            if (alwaysOnTop && Visible) alwaysOnTopTimer.Start();
+            else alwaysOnTopTimer.Stop();
+
+            if (alwaysOnTop && Visible) KeepAboveVatSys();
+        }
+
+        /// <summary>
+        /// One poll: if a window of this process (vatSys) sits above ours in the z-order, ours is put at
+        /// the top of the ordinary band again, without being activated.
+        /// </summary>
+        internal void KeepAboveVatSys()
+        {
+            if (!alwaysOnTop || !Visible || !IsHandleCreated) return;
+
+            try
+            {
+                if (!VatSysWindowIsAbove()) return;
+
+                SetWindowPos(Handle, HwndTop, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+            }
+            catch (Exception ex)
+            {
+                AirportRunwaysPlugin.Log("always on top: " + AirportRunwaysPlugin.Describe(ex));
+            }
+        }
+
+        /// <summary>True when a window belonging to vatSys is above this one in the z-order.</summary>
+        internal bool VatSysWindowIsAbove()
+        {
+            int mine = Process.GetCurrentProcess().Id;
+            IntPtr above = GetWindow(Handle, GwHwndPrev);
+
+            // Walk up the z-order; a few dozen windows is plenty for vatSys.
+            for (int guard = 0; above != IntPtr.Zero && guard < 200; guard++)
+            {
+                uint owner;
+                GetWindowThreadProcessId(above, out owner);
+
+                if (owner == (uint)mine) return true;
+
+                above = GetWindow(above, GwHwndPrev);
+            }
+
+            return false;
         }
 
         // ------------------------------------------------------------------ the values in the menu
@@ -1351,12 +1583,60 @@ namespace AirportRunwaysPlugin
                     diagram.ExtensionMarkKm = markInterval;
                 }
 
-                // The single line four kilometres out from each threshold.
-                diagram.Threshold4KmVisible = AirportRunwaysPlugin.LoadSetting("fourkm", "1") != "0";
+                // Whether the distance is written beside each mark on the extensions.
+                diagram.ExtensionMarkLabels = AirportRunwaysPlugin.LoadSetting("marklabels", "1") != "0";
+                markLabelsItem.Checked = diagram.ExtensionMarkLabels;
+
+                // The reminder line: on or off, and how far out it is drawn. The old "fourkm" key is
+                // still read so an existing setting keeps working.
+                diagram.ReminderLine =
+                    AirportRunwaysPlugin.LoadSetting("reminder", AirportRunwaysPlugin.LoadSetting("fourkm", "1")) != "0";
+
+                double reminderLength;
+                if (double.TryParse(AirportRunwaysPlugin.LoadSetting("reminderlen", "14"),
+                        NumberStyles.Float, CultureInfo.InvariantCulture, out reminderLength))
+                {
+                    diagram.ReminderLengthPixels = reminderLength;
+                }
+
+                double reminderKm;
+                if (double.TryParse(AirportRunwaysPlugin.LoadSetting("reminderkm", "4"),
+                        NumberStyles.Float, CultureInfo.InvariantCulture, out reminderKm))
+                {
+                    diagram.ReminderKm = reminderKm;
+                }
+
+                // Keep the window above vatSys' other windows, and how often a mark writes its distance.
+                alwaysOnTop = AirportRunwaysPlugin.LoadSetting("ontop", "1") != "0";
+                alwaysOnTopItem.Checked = alwaysOnTop;
+
+                int markEvery;
+                if (int.TryParse(AirportRunwaysPlugin.LoadSetting("markevery", "1"),
+                        NumberStyles.Integer, CultureInfo.InvariantCulture, out markEvery))
+                {
+                    diagram.MarkNumberEvery = markEvery;
+                }
 
                 // The compass letters at the edge of the window.
                 diagram.ShowCompass = AirportRunwaysPlugin.LoadSetting("compass", "1") != "0";
                 compassItem.Checked = diagram.ShowCompass;
+            alwaysOnTopItem.Checked = alwaysOnTop;
+            alwaysOnTopItem.Text = "Always on top: " + (alwaysOnTop ? "on" : "off");
+
+                // The altitude filters: 0 (or no value) means the filter is off.
+                double hideAbove;
+                if (double.TryParse(AirportRunwaysPlugin.LoadSetting("hideabove", "0"),
+                        NumberStyles.Float, CultureInfo.InvariantCulture, out hideAbove))
+                {
+                    diagram.HideAboveFt = hideAbove;
+                }
+
+                double hideBelow;
+                if (double.TryParse(AirportRunwaysPlugin.LoadSetting("hidebelow", "0"),
+                        NumberStyles.Float, CultureInfo.InvariantCulture, out hideBelow))
+                {
+                    diagram.HideBelowFt = hideBelow;
+                }
 
                 // The leader line is stored in minutes, in half-minute steps.
                 double leader;

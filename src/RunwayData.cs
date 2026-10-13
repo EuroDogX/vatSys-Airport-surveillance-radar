@@ -107,14 +107,24 @@ namespace AirportRunwaysPlugin
         public readonly List<RunwayEnd> UnpairedEnds = new List<RunwayEnd>();
 
         /// <summary>
-        /// The middle of the runway system: the average of the midpoints of the physical runways. For
-        /// the usual airport this is the middle of the runway; with parallel runways it is the point
-        /// between them, and with crossing runways it is the crossing itself.
+        /// The point the chart is centred on.
+        ///
+        /// A single-runway airport is centred on the middle of that runway. An airport with several
+        /// runways is centred on its own reference position from Airspace.xml instead: the runways are
+        /// laid out around the field, so averaging them would drift the centre off the airport.
         /// </summary>
         public Coordinate RunwayCentre()
         {
-            if (Runways.Count == 0) return ReferencePoint;
+            if (Runways.Count == 1)
+            {
+                Coordinate single = Runways[0].Midpoint();
+                if (single != null) return single;
+            }
 
+            if (ReferencePoint != null) return ReferencePoint;
+            if (Runways.Count == 0) return null;
+
+            // No position in the file: fall back to the length-weighted middle of the runways.
             double latRads = 0;
             double lonRads = 0;
             int count = 0;
@@ -134,7 +144,7 @@ namespace AirportRunwaysPlugin
                 count += (int)weight;
             }
 
-            if (count == 0 || totalWeight == 0) return ReferencePoint;
+            if (count == 0 || totalWeight == 0) return null;
 
             return new Coordinate(Conversions.RadiansToDegrees(latRads / count),
                 Conversions.RadiansToDegrees(lonRads / count));

@@ -178,13 +178,20 @@ namespace AirportRunwaysPlugin
         private Point lastMouse;
         private double extensionKm = 10.0;
         private bool extensionMarksVisible = true;
+        private bool extensionMarkLabels = true;
+        private int markNumberEvery = 1;
         private double extensionMarkKm = 5.0;
-        private bool threshold4KmVisible = true;
+        private bool reminderVisible = true;
+        private double reminderKm = DefaultReminderKm;
+        private double reminderLengthPixels = DefaultReminderLengthPixels;
         private Color extensionMark = SystemColors.GrayText;
-        private Color threshold4Km = Color.Cyan;
+        private Color reminderColour = Color.Cyan;
 
-        /// <summary>How far from the threshold the extra mark is drawn, in kilometres.</summary>
-        internal const double Threshold4KmDistance = 4.0;
+        /// <summary>How far out the reminder line is drawn by default, in kilometres.</summary>
+        internal const double DefaultReminderKm = 4.0;
+
+        /// <summary>How long the reminder line is across the extension, by default, in pixels.</summary>
+        internal const double DefaultReminderLengthPixels = 14.0;
 
         /// <summary>Every colour on the chart: the profile's own, unless the user overrides it.</summary>
         private readonly ChartColours colours = new ChartColours();
@@ -212,6 +219,12 @@ namespace AirportRunwaysPlugin
         private bool showTraffic = true;
         private bool compassVisible = true;
         private bool showGround = true;
+
+        /// <summary>Aircraft above this many feet are not drawn; 0 means no such filter.</summary>
+        private double hideAboveFt;
+
+        /// <summary>Aircraft below this many feet are not drawn; 0 means no such filter.</summary>
+        private double hideBelowFt;
         private double vectorMinutes = 1.0;
         private int historyDots = 5;
         private double leaderLength = 22.0;
@@ -432,11 +445,11 @@ namespace AirportRunwaysPlugin
         internal const int MaximumRingCount = 24;
 
         /// <summary>How many spokes carry ring labels at most.</summary>
-        internal const int MaximumRingLabelCount = 4;
+        internal const int MaximumRingLabelCount = 24;
 
         /// <summary>
-        /// How many of those spokes are used, 0 to 4. Each one carries the distance of every ring along
-        /// its own bearing.
+        /// How many of those spokes are used, 0 to <see cref="MaximumRingLabelCount"/>. Each one carries
+        /// the distance of every ring along its own bearing.
         /// </summary>
         internal int RingLabelCount
         {
@@ -445,6 +458,27 @@ namespace AirportRunwaysPlugin
             {
                 ringLabelCount = value <= 0 ? 0 : Math.Min(MaximumRingLabelCount, value);
                 Invalidate();
+            }
+        }
+
+        /// <summary>
+        /// How far apart those spokes are, in degrees: the same thing as the count, said the other way
+        /// round. Reading it gives 360 divided by the count (0 when there are none); setting it picks the
+        /// count that comes closest, so "every 30 degrees" means twelve of them.
+        /// </summary>
+        internal double RingLabelEveryDeg
+        {
+            get { return ringLabelCount <= 0 ? 0.0 : 360.0 / ringLabelCount; }
+            set
+            {
+                if (value <= 0)
+                {
+                    RingLabelCount = 0;
+                    return;
+                }
+
+                int wanted = (int)Math.Round(360.0 / Math.Max(1.0, Math.Min(360.0, value)));
+                RingLabelCount = Math.Max(1, Math.Min(MaximumRingLabelCount, wanted));
             }
         }
 
@@ -600,19 +634,100 @@ namespace AirportRunwaysPlugin
         }
 
         /// <summary>
-        /// The one extra line at <see cref="Threshold4KmDistance"/> kilometres from every threshold: on
-        /// or off, nothing else to set.
+        /// Whether the distance is written next to each mark, in kilometres with the unit left off. A
+        /// label that would sit on one already placed is left out.
         /// </summary>
-        internal bool Threshold4KmVisible
+        internal bool ExtensionMarkLabels
         {
-            get { return threshold4KmVisible; }
-            set { threshold4KmVisible = value; Invalidate(); }
+            get { return extensionMarkLabels; }
+            set { extensionMarkLabels = value; Invalidate(); }
         }
 
-        /// <summary>Where that line falls on one extension, in screen coordinates.</summary>
-        internal PointF Threshold4KmPoint(PhysicalRunway runway, bool fromFirstEnd)
+        /// <summary>
+        /// How often the distance is written: 1 puts a number on every mark, 2 on every second one, and
+        /// so on. 0 turns the numbers off, the same as switching <see cref="ExtensionMarkLabels"/> off.
+        /// The ticks themselves are always one per interval.
+        /// </summary>
+        internal int MarkNumberEvery
         {
-            return ExtensionMarkPoint(runway, fromFirstEnd, Threshold4KmDistance);
+            get { return markNumberEvery; }
+            set { markNumberEvery = value <= 0 ? 0 : Math.Min(20, value); Invalidate(); }
+        }
+
+        /// <summary>Whether the mark at this 1-based position carries a number.</summary>
+        internal bool MarkShowsNumber(int markIndex)
+        {
+            if (!extensionMarkLabels) return false;
+            if (markNumberEvery <= 0) return false;
+
+            return markIndex % markNumberEvery == 0;
+        }
+
+        /// <summary>The distance labels placed during the current paint, for the overlap check.</summary>
+        private readonly List<RectangleF> markLabels = new List<RectangleF>();
+
+        /// <summary>How many of those labels fitted without landing on one already placed.</summary>
+        internal int MarkLabelCount
+        {
+            get { return markLabels.Count; }
+        }
+
+        /// <summary>
+        /// The reminder line: one extra line drawn out along every extension, at
+        /// <see cref="ReminderKm"/> from the threshold, on or off. It carries no distance of its own.
+        /// </summary>
+        internal bool ReminderLine
+        {
+            get { return reminderVisible; }
+            set { reminderVisible = value; Invalidate(); }
+        }
+
+        /// <summary>How far out that line is drawn, in kilometres. The user sets this.</summary>
+        internal double ReminderKm
+        {
+            get { return reminderKm; }
+            set { reminderKm = Math.Max(0.1, Math.Min(50, value)); Invalidate(); }
+        }
+
+        /// <summary>
+        /// How long the reminder line is, in pixels, measured right across the extension. The user sets
+        /// this too; 4 to 60 pixels, so it can be a tick or a full bar.
+        /// </summary>
+        internal double ReminderLengthPixels
+        {
+            get { return reminderLengthPixels; }
+            set { reminderLengthPixels = Math.Max(4, Math.Min(60, value)); Invalidate(); }
+        }
+
+        /// <summary>
+        /// Whether the reminder line is actually on the chart. It is a mark on the extension, so it
+        /// follows the same rules as the other marks: the extensions have to be drawn at all, the marks
+        /// have to be switched on, and the line has to be inside the extension rather than beyond it.
+        /// </summary>
+        internal bool ReminderDrawn()
+        {
+            if (!reminderVisible) return false;
+            if (!extensionMarksVisible) return false;
+            if (extensionKm <= 0) return false;
+
+            return reminderKm <= extensionKm + 1e-9;
+        }
+
+        /// <summary>Where the reminder line falls on one extension, in screen coordinates.</summary>
+        internal PointF ReminderPoint(PhysicalRunway runway, bool fromFirstEnd)
+        {
+            return ExtensionMarkPoint(runway, fromFirstEnd, reminderKm);
+        }
+
+        /// <summary>
+        /// The marks drawn along an extension: one every interval, whatever the reminder line is doing —
+        /// the ladder of ticks is the same whether or not the reminder line is on, and its distance does
+        /// not punch a hole in it. The number at the reminder line's own distance is still left out, so
+        /// the two lines do not say the same thing twice.
+        /// </summary>
+        internal List<double> DrawnMarkDistancesKm()
+        {
+            return ExtensionMarkDistancesKm();
         }
 
         /// <summary>
@@ -684,7 +799,7 @@ namespace AirportRunwaysPlugin
             runwayFill = colours.Get(ChartColours.Runway);
             extension = colours.Get(ChartColours.ExtensionLine);
             extensionMark = colours.Get(ChartColours.ExtensionMark);
-            threshold4Km = colours.Get(ChartColours.Threshold4Km);
+            reminderColour = colours.Get(ChartColours.Threshold4Km);
             ring = colours.Get(ChartColours.DistanceRing);
             ringLabel = colours.Get(ChartColours.RingNumber);
             compass = colours.Get(ChartColours.Compass);
@@ -984,17 +1099,33 @@ namespace AirportRunwaysPlugin
         }
 
         /// <summary>
-        /// Turns the view so that the northward runway extension runs along the bottom of the screen
-        /// towards the right: that bearing has to end up at screen bearing 090, so the view turns by
-        /// 90 - bearing.
+        /// Turns the view so that the northward runway extension runs parallel to one of the screen's
+        /// edges, pointing the way asked for: 0° is up, 90° right, 180° down, 270° left. The view
+        /// therefore turns by the difference between that and the extension's measured bearing.
         /// </summary>
-        internal bool AlignParallelToScreen()
+        internal bool AlignParallelToScreen(double screenBearingDeg)
         {
             double? bearing = NorthwardExtensionBearing();
             if (bearing == null) return false;
 
-            RotationDegrees = 90.0 - bearing.Value;
+            RotationDegrees = screenBearingDeg - bearing.Value;
             return true;
+        }
+
+        /// <summary>The old single option: along the bottom, pointing right.</summary>
+        internal bool AlignParallelToScreen()
+        {
+            return AlignParallelToScreen(90.0);
+        }
+
+        /// <summary>Where the northward extension points on screen, in screen bearings.</summary>
+        internal double ParallelScreenBearing()
+        {
+            double? bearing = NorthwardExtensionBearing();
+            if (bearing == null) return double.NaN;
+
+            double value = (bearing.Value + rotationDegrees) % 360.0;
+            return value < 0 ? value + 360.0 : value;
         }
 
         /// <summary>How far a bearing is from due north, in degrees (0 to 180).</summary>
@@ -1017,6 +1148,37 @@ namespace AirportRunwaysPlugin
         {
             get { return compassVisible; }
             set { compassVisible = value; Invalidate(); }
+        }
+
+        /// <summary>Aircraft above this level (feet) are hidden; 0 turns the filter off.</summary>
+        internal double HideAboveFt
+        {
+            get { return hideAboveFt; }
+            set { hideAboveFt = value <= 0 ? 0 : Math.Min(60000, value); Invalidate(); }
+        }
+
+        /// <summary>Aircraft below this level (feet) are hidden; 0 turns the filter off.</summary>
+        internal double HideBelowFt
+        {
+            get { return hideBelowFt; }
+            set { hideBelowFt = value <= 0 ? 0 : Math.Min(60000, value); Invalidate(); }
+        }
+
+        /// <summary>
+        /// Whether an aircraft at this level is drawn at all. The two filters are separate, so both can
+        /// be in force at once — "nothing above 30000 and nothing below 3000" leaves the band between.
+        ///
+        /// The level is taken to the nearest ten first, the way the label shows it, so what is read on
+        /// the chart and what the filter does always agree.
+        /// </summary>
+        internal bool AltitudeVisible(double altitudeFt)
+        {
+            double feet = TrafficStore.RoundToTen(altitudeFt);
+
+            if (hideAboveFt > 0 && feet > hideAboveFt) return false;
+            if (hideBelowFt > 0 && feet < hideBelowFt) return false;
+
+            return true;
         }
 
         /// <summary>
@@ -1109,16 +1271,89 @@ namespace AirportRunwaysPlugin
         {
             base.OnResize(e);
 
-            // The range is what the user picked; resizing changes the scale, not the range.
-            ApplyRangeToScale();
+            // The scale is what the user picked; resizing shows more or less chart, it never zooms. The
+            // range that the new size covers is read back off the scale, so culling and the menu stay
+            // honest about what is on screen.
+            rangeNm = VisibleRangeNm();
             Invalidate();
+        }
+
+        /// <summary>The range the current scale actually covers, taken to the nearer edge.</summary>
+        private double VisibleRangeNm()
+        {
+            double half = Math.Min(Width, Height) / 2.0 - FitMarginPixels;
+            if (half < 10) half = 10;
+
+            return Math.Max(0.05, half / Math.Max(0.05, pixelsPerNm));
         }
 
         protected override void OnMouseWheel(MouseEventArgs e)
         {
             base.OnMouseWheel(e);
 
-            SetRange(NextZoom(rangeNm, e.Delta > 0));
+            // Zooming about the middle of the window: the pan is left exactly as it is, so a view that
+            // was panned somewhere zooms in on that same place instead of jumping back to the airport.
+            ZoomAtCentre(NextZoom(rangeNm, e.Delta > 0));
+        }
+
+        /// <summary>
+        /// Zooms to a range about the middle of the window: whatever chart point the centre of the screen
+        /// is showing stays right there, and the view is never thrown back to the airport. Panning
+        /// somewhere and zooming in therefore zooms in on that place.
+        /// </summary>
+        internal void ZoomAtCentre(double nm)
+        {
+            if (nm <= 0) return;
+
+            ZoomAbout(nm, new Point(Width / 2, Height / 2));
+        }
+
+        /// <summary>
+        /// Zooms to a range while keeping the chart point under <paramref name="anchor"/> where it is:
+        /// the point under the mouse stays under the mouse instead of the view jumping back to the centre.
+        /// </summary>
+        internal void ZoomAbout(double nm, Point anchor)
+        {
+            if (nm <= 0) return;
+
+            // Where the anchor sits on the chart right now, in nautical miles from the centre.
+            PointF chart = ChartOffsetNm(anchor);
+
+            rangeNm = Math.Max(0.05, Math.Min(500, nm));
+            ApplyRangeToScale();
+
+            // Put that same chart point back under the anchor at the new scale.
+            PointF wanted = ProjectFromCentre(chart);
+
+            panX = (float)(anchor.X - wanted.X);
+            panY = (float)(anchor.Y - wanted.Y);
+
+            OnViewChanged();
+            Invalidate();
+        }
+
+        /// <summary>The chart offset, in nautical miles east/north, of a point on the screen.</summary>
+        private PointF ChartOffsetNm(Point at)
+        {
+            // Screen offset from the middle, with the pan and the rotation taken back out.
+            double screenX = at.X - Width / 2.0 - panX;
+            double screenY = at.Y - Height / 2.0 - panY;
+
+            PointF upright = DiagramGeometry.RotateScreen(
+                new PointF((float)screenX, (float)screenY), -rotationDegrees);
+
+            return new PointF(
+                (float)(upright.X / Math.Max(0.05, pixelsPerNm)),
+                (float)(-upright.Y / Math.Max(0.05, pixelsPerNm)));
+        }
+
+        /// <summary>Where a chart offset lands on screen with no pan applied.</summary>
+        private PointF ProjectFromCentre(PointF offsetNm)
+        {
+            PointF screen = DiagramGeometry.RotateScreen(
+                new PointF((float)(offsetNm.X * pixelsPerNm), (float)(-offsetNm.Y * pixelsPerNm)), rotationDegrees);
+
+            return new PointF((float)(Width / 2.0) + screen.X, (float)(Height / 2.0) + screen.Y);
         }
 
         /// <summary>
@@ -1213,7 +1448,10 @@ namespace AirportRunwaysPlugin
             Cursor = Cursors.Default;
         }
 
-        /// <summary>Double clicking a label puts it back where it was; anywhere else re-fits the chart.</summary>
+        /// <summary>
+        /// Double clicking a label puts it back where it was; anywhere else brings the centre point back
+        /// to the middle of the window. The scale is not touched.
+        /// </summary>
         protected override void OnDoubleClick(EventArgs e)
         {
             base.OnDoubleClick(e);
@@ -1227,7 +1465,17 @@ namespace AirportRunwaysPlugin
                 return;
             }
 
-            Fit();
+            CentreView();
+        }
+
+        /// <summary>Puts the centre point back in the middle of the window; the zoom is left alone.</summary>
+        internal void CentreView()
+        {
+            panX = 0;
+            panY = 0;
+
+            OnViewChanged();
+            Invalidate();
         }
 
         private bool TryGetLabelBox(string key, out LabelBox box)
@@ -1268,7 +1516,9 @@ namespace AirportRunwaysPlugin
                     return;
                 }
 
-                foreach (PhysicalRunway runway in airport.Runways) DrawRunway(g, runway);
+                markLabels.Clear();
+
+                foreach (PhysicalRunway runway in airport.Runways) DrawRunway(g, runway, smallFont);
                 DrawAllRunwayLabels(g, font);
 
                 if (showTraffic) DrawTraffic(g, font, smallFont);
@@ -1369,7 +1619,7 @@ namespace AirportRunwaysPlugin
             return false;
         }
 
-        private void DrawRunway(Graphics g, PhysicalRunway runway)
+        private void DrawRunway(Graphics g, PhysicalRunway runway, Font font)
         {
             PointF first = Project(runway.First.Position);
             PointF second = Project(runway.Second.Position);
@@ -1406,8 +1656,8 @@ namespace AirportRunwaysPlugin
             // a reference line rather than as part of the runway.
             using (var extensionPen = new Pen(extension, 1f))
             {
-                DrawExtension(g, extensionPen, runway, true, lengthPixels, first, second, angle);
-                DrawExtension(g, extensionPen, runway, false, lengthPixels, first, second, angle);
+                DrawExtension(g, extensionPen, runway, true, lengthPixels, first, second, font);
+                DrawExtension(g, extensionPen, runway, false, lengthPixels, first, second, font);
             }
         }
 
@@ -1417,7 +1667,7 @@ namespace AirportRunwaysPlugin
         /// strip and never follows the painted number.
         /// </summary>
         private void DrawExtension(Graphics g, Pen pen, PhysicalRunway runway, bool fromFirstEnd,
-            double lengthPixels, PointF first, PointF second, float angle)
+            double lengthPixels, PointF first, PointF second, Font font)
         {
             if (extensionKm <= 0) return;
 
@@ -1438,31 +1688,79 @@ namespace AirportRunwaysPlugin
             g.DrawLine(pen, start.X - ux * tick, start.Y - uy * tick, start.X + ux * tick, start.Y + uy * tick);
 
             // --- and the marks along it: one every interval, so how many there are follows from the
-            // interval and how long the extension is.
-            List<double> marks = ExtensionMarkDistancesKm();
-            if (marks.Count > 0)
+            // interval and how long the extension is. The one the reminder line stands on is left out.
+            List<double> marks = DrawnMarkDistancesKm();
+            float markHalf = Math.Max(2.5f, Math.Min(5.0f, tick));
+
+            for (int i = 0; i < marks.Count; i++)
             {
-                float markHalf = Math.Max(2.5f, Math.Min(5.0f, tick));
+                double kilometres = marks[i];
+                PointF at = ExtensionMarkPoint(runway, fromFirstEnd, kilometres);
 
-                foreach (double kilometres in marks)
-                {
-                    PointF at = ExtensionMarkPoint(runway, fromFirstEnd, kilometres);
+                g.DrawLine(pen, at.X - ux * markHalf, at.Y - uy * markHalf,
+                    at.X + ux * markHalf, at.Y + uy * markHalf);
 
-                    g.DrawLine(pen, at.X - ux * markHalf, at.Y - uy * markHalf,
-                        at.X + ux * markHalf, at.Y + uy * markHalf);
-                }
+                // The tick is always there; the number only on every n-th mark.
+                if (MarkShowsNumber(i + 1))
+                    DrawMarkLabel(g, font, at, ux, uy, markHalf, kilometres, extensionMark);
             }
 
-            // --- and, on its own, the line four kilometres out from the threshold, in its own colour.
-            if (!threshold4KmVisible) return;
+            // --- and, on its own, the reminder line, in its own colour and with no number of its own.
+            if (!ReminderDrawn()) return;
 
-            PointF fourKm = Threshold4KmPoint(runway, fromFirstEnd);
-            float fourKmHalf = Math.Max(3.5f, Math.Min(7.0f, tick * 1.4f));
+            PointF reminderAt = ReminderPoint(runway, fromFirstEnd);
+            float reminderHalf = (float)Math.Max(1.0, reminderLengthPixels / 2.0);
 
-            using (var fourKmPen = new Pen(threshold4Km, 1.4f))
+            using (var reminderPen = new Pen(reminderColour, 1.4f))
             {
-                g.DrawLine(fourKmPen, fourKm.X - ux * fourKmHalf, fourKm.Y - uy * fourKmHalf,
-                    fourKm.X + ux * fourKmHalf, fourKm.Y + uy * fourKmHalf);
+                g.DrawLine(reminderPen, reminderAt.X - ux * reminderHalf, reminderAt.Y - uy * reminderHalf,
+                    reminderAt.X + ux * reminderHalf, reminderAt.Y + uy * reminderHalf);
+            }
+        }
+
+        /// <summary>
+        /// The distance of one mark, written beside it in kilometres with the unit left off, in the
+        /// colour of the mark itself. A label that would land on one already placed is left out, so a
+        /// dense set of marks does not turn into a smear of numbers, and the four-kilometre line carries
+        /// no number of its own — that one is already named by its own colour.
+        /// </summary>
+        private void DrawMarkLabel(Graphics g, Font font, PointF at, float ux, float uy, float half,
+            double kilometres, Color colour)
+        {
+            if (font == null) return;
+            if (!extensionMarkLabels) return;
+            if (ReminderDrawn() && Math.Abs(kilometres - reminderKm) < 1e-9) return;
+
+            string text = FormatMarkDistance(kilometres);
+            SizeF size = g.MeasureString(text, font);
+
+            // Sitting just clear of the tick, out to one side of the extension.
+            float reach = (Math.Abs(ux) * size.Width + Math.Abs(uy) * size.Height) / 2f;
+            float gap = half + reach + 2f;
+
+            var box = new RectangleF(
+                at.X + ux * gap - size.Width / 2f,
+                at.Y + uy * gap - size.Height / 2f,
+                size.Width,
+                size.Height);
+
+            // Off the chart, or on top of a label already placed: this one is not drawn.
+            if (box.Right < 0 || box.Left > Width || box.Bottom < 0 || box.Top > Height) return;
+
+            foreach (RectangleF placed in markLabels)
+            {
+                if (placed.IntersectsWith(box)) return;
+            }
+
+            markLabels.Add(box);
+
+            using (var brush = new SolidBrush(colour))
+            using (var format = new StringFormat())
+            {
+                format.Alignment = StringAlignment.Center;
+                format.LineAlignment = StringAlignment.Center;
+
+                g.DrawString(text, font, brush, box.X + box.Width / 2f, box.Y + box.Height / 2f, format);
             }
         }
 
@@ -1559,6 +1857,7 @@ namespace AirportRunwaysPlugin
             {
                 if (target == null || target.Position == null) continue;
                 if (!showGround && target.OnGround) continue;
+                if (!AltitudeVisible(target.AltitudeFt)) continue;
 
                 PointF at = Project(target.Position);
                 if (at.IsEmpty) continue;
@@ -1769,11 +2068,27 @@ namespace AirportRunwaysPlugin
             return level;
         }
 
-        /// <summary>"7.4 km" — a distance written out with its unit.</summary>
+        /// <summary>
+        /// The distance of one mark on an extension: a whole number of kilometres with no decimal point
+        /// ("5", "10"). Only an interval that is not a whole number falls back to one decimal, so the
+        /// label can never name a different place from the mark it sits on.
+        /// </summary>
+        internal static string FormatMarkDistance(double kilometres)
+        {
+            double whole = Math.Round(kilometres);
+            if (Math.Abs(kilometres - whole) < 1e-9) return whole.ToString("0", CultureInfo.InvariantCulture);
+
+            return kilometres.ToString("0.#", CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// "7.4" or "12" — the distance to the runway or the airport, with the unit left off, the way the
+        /// altitude is written without "ft".
+        /// </summary>
         internal static string FormatKilometres(double kilometres)
         {
-            if (kilometres < 10.0) return kilometres.ToString("0.0", CultureInfo.InvariantCulture) + " km";
-            return kilometres.ToString("0", CultureInfo.InvariantCulture) + " km";
+            if (kilometres < 10.0) return kilometres.ToString("0.0", CultureInfo.InvariantCulture);
+            return kilometres.ToString("0", CultureInfo.InvariantCulture);
         }
 
         /// <summary>

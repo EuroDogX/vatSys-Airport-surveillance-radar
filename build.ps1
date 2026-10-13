@@ -1,7 +1,7 @@
 <#
     Builds AirportRunways.dll (and .pdb) without Visual Studio.
 
-    It compiles AirportRunways.cs against the assemblies that ship with the local vatSys installation.
+    It compiles every .cs under src\ against the assemblies that ship with the local vatSys installation.
     The compiler is the C# 5 compiler that is part of the .NET Framework (no download needed); a
     Roslyn csc.exe (e.g. <repo>\.build\roslyn\...\csc.exe) is preferred when present, and the
     sources are kept C# 5 compatible so either one works.
@@ -122,11 +122,12 @@ if ($DebugBuild) {
 
 $arguments += ($references | ForEach-Object { "/reference:$_" })
 
-# Every source in the plug-in folder (the self test lives in a sub-folder and is built separately).
-$sources = Get-ChildItem -LiteralPath $root -Filter '*.cs' -File | Sort-Object Name | Select-Object -ExpandProperty FullName
-if (-not $sources) { throw "no .cs sources in $root" }
+# Every source under src\ (the self test lives in its own folder and is built separately).
+$sourceDir = Join-Path $root 'src'
+$sources = Get-ChildItem -LiteralPath $sourceDir -Filter '*.cs' -File | Sort-Object Name | Select-Object -ExpandProperty FullName
+if (-not $sources) { throw "no .cs sources in $sourceDir" }
 $arguments += $sources
-$arguments += (Join-Path $root 'Properties\AssemblyInfo.cs')
+$arguments += (Join-Path $sourceDir 'Properties\AssemblyInfo.cs')
 
 Write-Host "sources  : $(($sources | ForEach-Object { Split-Path $_ -Leaf }) -join ', ')"
 Write-Host "csc      : $csc"

@@ -299,12 +299,24 @@ namespace AirportRunwaysPlugin
             return groundSpeedKt / 60.0 * minutes;
         }
 
-        /// <summary>"GND", "FL350" or "5000" — the feet symbol is left off; the column is understood.</summary>
+        /// <summary>
+        /// "GND", "FL350" or "5000" — the feet symbol is left off; the column is understood.
+        ///
+        /// Feet are read to the nearest ten (the ones digit carries into the tens); a flight level is
+        /// already counted in hundreds, so it is written as it comes.
+        /// </summary>
         internal static string LevelText(int altitudeFt, bool onGround)
         {
             if (onGround) return "GND";
             if (altitudeFt >= 10000) return "FL" + Math.Round(altitudeFt / 100.0).ToString("000");
-            return altitudeFt.ToString("0");
+
+            return RoundToTen(altitudeFt).ToString("0");
+        }
+
+        /// <summary>Feet rounded to the nearest ten: 5004 -> 5000, 5005 -> 5010.</summary>
+        internal static int RoundToTen(double feet)
+        {
+            return (int)(Math.Round(feet / 10.0, MidpointRounding.AwayFromZero) * 10.0);
         }
     }
 }
