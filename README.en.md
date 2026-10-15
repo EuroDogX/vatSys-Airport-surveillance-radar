@@ -1,4 +1,4 @@
-# Aerodrome Radar
+# Airport Surveillance Radar (ASR)
 
 A vatSys plug-in that draws one airport's runways as a radar-style chart: the runways, the centreline extensions with their marks and distances, a reminder line, range rings, compass letters, and the traffic around the field with three-line labels and history trails.
 
@@ -13,28 +13,24 @@ A vatSys plug-in that draws one airport's runways as a radar-style chart: the ru
 vatSys must be installed (looked up in `D:\Application\vatSys\bin` by default; override with `-VatSysBin`). No Visual Studio is needed: the build uses the C# 5 compiler that ships with the .NET Framework, and the sources stay C# 5 compatible.
 
 ```powershell
-# 1) build into .\dist\
 powershell -ExecutionPolicy Bypass -File .\build.ps1
-
-# 2) install into a profile (defaults to 'ZSHA FIR Shanghai', else the first profile found)
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Profile 'ZSHA FIR Shanghai'
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -AllProfiles
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -ProfilePath 'C:\...\Profiles\ZSHA FIR Shanghai' -WhatIf
 ```
 
-`Deploy.cmd` does build + install in one step.
+Then copy `dist\AirportSurveillanceRadar.dll` (and its `.pdb`) into `<profile>\Plugins\AirportSurveillanceRadar\` and restart vatSys. Create the folder if it is not there; the name has to be `AirportSurveillanceRadar`.
 
-The plug-in lands in `<profile>\Plugins\AerodromeRadar\`:
+> The author keeps a local-only `install.ps1` (finds the profile, clears the download mark, migrates from the old `Plugins\AirportRunways`). It is **not** part of this repository.
+
+The plug-in lands in `<profile>\Plugins\AirportSurveillanceRadar\`:
 
 | File | What it is |
 | --- | --- |
-| `AerodromeRadar.dll` | the plug-in (x86, .NET Framework 4.0) |
+| `AirportSurveillanceRadar.dll` | the plug-in (x86, .NET Framework 4.0) |
 | `settings.json` | saved settings and colours (written by `Save settings`) |
-| `AerodromeRadar.log` | run log — look here first when something misbehaves |
+| `AirportSurveillanceRadar.log` | run log — look here first when something misbehaves |
 
-> **Upgrading from the old name**: it used to install into `Plugins\AirportRunways\`. Just run `install.ps1`: it carries `settings.json`, `setting.json`, `AerodromeRadar.config` and `AirportRunways.config` over to the new folder and **removes the old one** (vatSys would otherwise load both copies of the plug-in).
+> **Upgrading from the old name**: it used to install into `Plugins\AirportRunways\`. Just run `install.ps1`: it carries `settings.json`, `setting.json`, `AirportSurveillanceRadar.config`, `AerodromeRadar.config` and `AirportRunways.config` over to the new folder and **removes the old one** (vatSys would otherwise load both copies of the plug-in).
 
-Open it in vatSys with **Tools → Aerodrome Radar**.
+Open it in vatSys with **Windows → Airport Surveillance Radar**.
 
 ---
 
@@ -112,7 +108,7 @@ The rest cover the background, runway, extension line, extension marks, reminder
 - **`Save settings`** at the bottom of the menu writes `settings.json` in one go, into two sections: `settings` (every menu setting except the airport) and `colours` (the colours that were overridden).
 - On the next start the built-in defaults are applied first, then whatever `settings.json` holds. Without a `Save settings`, the defaults are always what you get.
 - **The airport is never saved** — you pick one each time.
-- Old files are read once: `setting.json` (colours) and `AerodromeRadar.config` / `AirportRunways.config` (settings) from earlier builds.
+- Old files are read once: `setting.json` (colours) and `AirportSurveillanceRadar.config` / `AerodromeRadar.config` / `AirportRunways.config` (settings) from earlier builds.
 
 ### Defaults
 
@@ -139,13 +135,13 @@ powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1          # 
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # rebuild first
 ```
 
-**534 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring, extensions and marks, the reminder line, rings and spokes, label layout and overlap, the per-kind distance/runway switches, traffic colouring, menu structure and tick states, `settings.json` round trips and the migration of the older files, plus a few pixel-level checks on real renders. Preview images are written to `selftest\preview\`.
+**568 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring, extensions and marks, the reminder line, rings and spokes, label layout and overlap, the per-kind distance/runway switches, traffic colouring, menu structure and tick states, `settings.json` round trips and the migration of the older files, plus a few pixel-level checks on real renders. The README picture is `selftest\preview\preview-readme.png` (a real window screenshot); the pictures the self test renders go to `selftest\generated\`.
 
 ## 6. Layout
 
 ```
 src\                        the plug-in (C# 5, no third-party dependencies)
-    AerodromeRadar.cs       entry point, window, right-click menu
+    AirportSurveillanceRadar.csentry point, window, right-click menu
     RunwayDiagram.cs        the chart control: geometry, painting, labels
     RunwayData.cs           reads Airspace.xml: airports, runways, coordinates
     Traffic.cs              RadarTrack -> the snapshot the chart draws
@@ -154,9 +150,9 @@ src\                        the plug-in (C# 5, no third-party dependencies)
     ValuePrompt.cs          number parsing and formatting for the menu boxes
 selftest\                   the self test (its own exe; sees the plug-in's internals)
 build.ps1                   compile into dist\
-install.ps1                 install into a profile (and migrate the old folder)
-Deploy.cmd / unblock.ps1    shortcuts: build + install / clear the download mark
-preview.png                 the preview above, rendered by the self test
+unblock.ps1 / Unblock.cmd   clear the download mark (MOTW) on a plug-in folder
+preview\preview-readme.png   the picture above: a real window screenshot
+generated\                   pictures rendered by the self test (not committed)
 ```
 
 ## 7. Known limits

@@ -12,7 +12,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 
-namespace AerodromeRadarPlugin
+namespace Asr
 {
     internal sealed class ChartColours
     {
@@ -51,7 +51,7 @@ namespace AerodromeRadarPlugin
             TrafficLocal,
             TrafficRoundTrip,
             TrafficNoPlan,
-            TrafficUnrelated
+            TrafficUnrelated,
         };
 
         /// <summary>The name the menu shows for one element.</summary>
@@ -350,7 +350,7 @@ namespace AerodromeRadarPlugin
         {
             var text = new StringBuilder();
             text.AppendLine("{");
-            text.AppendLine("  // Written by the Aerodrome Radar plug-in. Sections: settings, colours (\"#RRGGBB\").");
+            text.AppendLine("  // Written by the Airport Surveillance Radar plug-in. Sections: settings, colours (\"#RRGGBB\").");
 
             // Keep the colours that other sections of the file hold.
             var others = new List<string>();
@@ -447,3 +447,4 @@ namespace AerodromeRadarPlugin
         }
     }
 }
+

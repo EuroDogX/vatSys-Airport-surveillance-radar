@@ -11,7 +11,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using vatsys;
 
-namespace AerodromeRadarPlugin
+namespace Asr
 {
     /// <summary>What the chart needs to know about one flight plan.</summary>
     internal sealed class FlightPlanInfo
@@ -28,6 +28,12 @@ namespace AerodromeRadarPlugin
 
         /// <summary>The runway the flight is landing on, when the plan names one.</summary>
         internal string LandingRunway = string.Empty;
+
+        /// <summary>The label operator data, i.e. the "remark" the ASD shows at the foot of the label.</summary>
+        internal string Remark = string.Empty;
+
+        /// <summary>The plan itself, so a click on the chart can act on it.</summary>
+        internal FDP2.FDR Fdr;
     }
 
     internal static class FlightPlanStore
@@ -61,6 +67,8 @@ namespace AerodromeRadarPlugin
             info.Runway = TrafficStore.RunwayOf(fdr);
             info.DepartureRunway = TrafficStore.DepartureRunwayOf(fdr);
             info.LandingRunway = TrafficStore.LandingRunwayOf(fdr);
+            info.Remark = fdr.LabelOpData ?? string.Empty;
+            info.Fdr = fdr;
 
             Update(info);
         }
@@ -160,8 +168,8 @@ namespace AerodromeRadarPlugin
             }
             catch (Exception ex)
             {
-                AerodromeRadarPlugin.Log("could not read the flight plan list: "
-                    + AerodromeRadarPlugin.Describe(ex));
+                AsrPlugin.Log("could not read the flight plan list: "
+                    + AsrPlugin.Describe(ex));
             }
         }
 

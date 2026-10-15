@@ -21,7 +21,7 @@ using System;
 using System.Collections.Generic;
 using vatsys;
 
-namespace AerodromeRadarPlugin
+namespace Asr
 {
     /// <summary>One point of the history trail.</summary>
     internal sealed class TrackPoint
@@ -51,6 +51,21 @@ namespace AerodromeRadarPlugin
 
         /// <summary>The runway it is leaving from, for a label on a flight that just departed.</summary>
         public string DepartureRunway = string.Empty;
+
+        /// <summary>The label's operator data ("remark"), as the ASD shows and edits it.</summary>
+        public string Remark = string.Empty;
+
+        /// <summary>Another controller is handing this flight to a sector I work: flash it.</summary>
+        public bool HandoffIn;
+
+
+
+        // The live vatSys objects, kept so a click on the chart can act on the aircraft: the menu, the
+        // selection and the remark editor are all vatSys' own. They are only ever touched on the UI
+        // thread, from a mouse click.
+        public NetworkPilot Pilot;
+        public RDP.RadarTrack Radar;
+        public FDP2.FDR Fdr;
         public string AircraftType = string.Empty;
         public string WakeCategory = string.Empty;
 
@@ -147,6 +162,8 @@ namespace AerodromeRadarPlugin
                 if (plan != null)
                 {
                     target.HasFlightPlan = true;
+                    target.Remark = plan.Remark;
+                    if (target.Fdr == null) target.Fdr = plan.Fdr;
                     target.LandingRunway = plan.LandingRunway.Length > 0 ? plan.LandingRunway : plan.Runway;
                     target.DepartureRunway = plan.DepartureRunway;
                     target.AircraftType = plan.AircraftType;
@@ -165,7 +182,14 @@ namespace AerodromeRadarPlugin
                     target.WakeCategory = track.CoupledFDR.AircraftWake ?? target.WakeCategory;
                     target.DepartureAirport = track.CoupledFDR.DepAirport ?? target.DepartureAirport;
                     target.ArrivalAirport = track.CoupledFDR.DesAirport ?? target.ArrivalAirport;
+                    target.Remark = track.CoupledFDR.LabelOpData ?? target.Remark;
+                    target.Fdr = track.CoupledFDR;
                 }
+
+                target.Pilot = track.ActualAircraft;
+                target.Radar = track;
+
+                ReadHandoff(target, target.Fdr);
 
                 target.Callsign = callsign ?? string.Empty;
                 target.Key = Identify(track, callsign);
@@ -175,7 +199,7 @@ namespace AerodromeRadarPlugin
             }
             catch (Exception ex)
             {
-                AerodromeRadarPlugin.Log("could not read a radar track: " + AerodromeRadarPlugin.Describe(ex));
+                AsrPlugin.Log("could not read a radar track: " + AsrPlugin.Describe(ex));
             }
         }
 
@@ -260,7 +284,7 @@ namespace AerodromeRadarPlugin
             }
             catch (Exception ex)
             {
-                AerodromeRadarPlugin.Log("could not read the track history: " + AerodromeRadarPlugin.Describe(ex));
+                AsrPlugin.Log("could not read the track history: " + AsrPlugin.Describe(ex));
             }
 
             if (points.Count > MaxHistoryPoints) points.RemoveRange(0, points.Count - MaxHistoryPoints);
@@ -274,7 +298,91 @@ namespace AerodromeRadarPlugin
 
             lock (Gate)
             {
+                ReadHandoff(target, target.Fdr);
                 Targets[key] = target;
+            }
+        }
+
+        /// <summary>
+        /// True while another controller is handing this flight to a sector this one works. That is the one
+        /// handoff state the chart flashes for.
+        /// </summary>
+        private static void ReadHandoff(TrafficTarget target, FDP2.FDR fdr)
+        {
+            if (target == null) return;
+
+            target.HandoffIn = false;
+            if (fdr == null) return;
+
+            try
+            {
+                if (fdr.IsHandoff && HandedToMe(fdr)) target.HandoffIn = true;
+            }
+            catch
+            {
+            }
+        }
+
+        /// <summary>True when the flight is being handed to one of the sectors this controller works.</summary>
+        private static bool HandedToMe(FDP2.FDR fdr)
+        {
+            object handoffSector = fdr.HandoffSector;
+            if (handoffSector == null) return false;
+
+            var mine = MMI.SectorsControlled as System.Collections.IList;
+            if (mine == null) return false;
+
+            foreach (object sector in mine)
+            {
+                if (ReferenceEquals(sector, handoffSector)) return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>True when at least one target is flashing, so the chart only repaints when it matters.</summary>
+        internal static bool AnyHandoffFlashing()
+        {
+            lock (Gate)
+            {
+                foreach (KeyValuePair<string, TrafficTarget> entry in Targets)
+                {
+                    TrafficTarget target = entry.Value;
+                    if (target == null) continue;
+                    if (target.HandoffIn) return true;
+                }
+            }
+
+            return false;
+        }
+
+
+
+        /// <summary>Changes one target's remark, right after the user edited it.</summary>
+        internal static void SetRemark(string key, string text)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+
+            lock (Gate)
+            {
+                TrafficTarget target;
+                if (Targets.TryGetValue(key, out target) && target != null)
+                {
+                    target.Remark = text ?? string.Empty;
+                    return;
+                }
+
+                // A label is keyed by the target itself, which normally is the store's key too; match
+                // that as well, so a remark always lands on the aircraft it was typed for.
+                foreach (KeyValuePair<string, TrafficTarget> entry in Targets)
+                {
+                    TrafficTarget value = entry.Value;
+                    if (value == null) continue;
+                    if (!string.Equals(value.Key, key, StringComparison.OrdinalIgnoreCase)) continue;
+
+                    value.Remark = text ?? string.Empty;
+                    return;
+                }
             }
         }
 

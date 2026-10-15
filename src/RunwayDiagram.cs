@@ -18,7 +18,7 @@ using System.Text;
 using System.Windows.Forms;
 using vatsys;
 
-namespace AerodromeRadarPlugin
+namespace Asr
 {
     /// <summary>Flat-earth projection and layout maths, kept away from the UI so it can be tested.</summary>
     internal static class DiagramGeometry
@@ -306,6 +306,15 @@ namespace AerodromeRadarPlugin
             public PointF Symbol;
             public Color Colour;
 
+            /// <summary>The aircraft this label was drawn for, so a click can act on it.</summary>
+            public TrafficTarget Target;
+
+            /// <summary>The remark row at the foot of the label, when there is one.</summary>
+            public RectangleF RemarkRow;
+
+            /// <summary>True while a blinking label is in its hidden half: placed, but not drawn.</summary>
+            public bool Hidden;
+
             /// <summary>The first row cells, which is where the label's own corners sit.</summary>
             public RectangleF CallsignCell;
             public RectangleF RunwayCell;
@@ -318,8 +327,30 @@ namespace AerodromeRadarPlugin
             public float SecondRowCellX = float.NaN;
         }
 
+        /// <summary>What the chart says while no airport has been picked yet.</summary>
+        internal const string NoAirportMessage = "AIRPORT NOT CHOSEN";
+
         /// <summary>Radius of the circle drawn around each aircraft, in pixels.</summary>
         internal const float SymbolRadius = 6f;
+
+        /// <summary>How far outside that circle the selection ring sits.</summary>
+        internal const float SelectionRingGap = 3f;
+
+        /// <summary>How far outside the symbol a click still counts as being on that aircraft.</summary>
+        internal const float SymbolClickSlack = 3f;
+
+        /// <summary>
+        /// How long a double click may keep the button down and still re-centre the view. Held any longer
+        /// than this it is taken as a pan (or a look), and the view is left alone.
+        /// </summary>
+        internal const int DoubleClickHoldMs = 1000;
+
+        // Clicks on the chart that vatSys itself has to act on: the callsign opens the aircraft menu, the
+        // symbol selects the aircraft, the remark row opens the remark editor. The window subscribes and
+        // makes the vatSys call; the chart only works out which aircraft was hit.
+        internal event Action<TrafficTarget, Point> AircraftMenuRequested;
+        internal event Action<TrafficTarget> TargetSelectRequested;
+        internal event Action<TrafficTarget, Point> RemarkRequested;
 
         /// <summary>The labels of the last paint pass (the self test reads these).</summary>
         internal List<LabelBox> LastLabels
@@ -1015,6 +1046,7 @@ namespace AerodromeRadarPlugin
         /// <summary>Grey for a flight that neither leaves from nor goes to the airport on screen.</summary>
         internal static readonly Color DefaultUnrelated = Color.FromArgb(150, 150, 150);
 
+
         /// <summary>How far the drawing colours are lifted towards white.</summary>
         internal const double BrightnessBoost = 0.35;
 
@@ -1104,6 +1136,58 @@ namespace AerodromeRadarPlugin
         internal Color UnrelatedTrafficColour
         {
             get { return trafficUnrelated; }
+        }
+
+
+        /// <summary>
+        /// Which half of the flash is showing. The window's flash timer turns it over; the self test sets
+        /// it by hand so a render is reproducible.
+        /// </summary>
+        internal bool FlashPhase
+        {
+            get { return flashPhase; }
+            set { if (flashPhase == value) return; flashPhase = value; Invalidate(); }
+        }
+
+        private bool flashPhase;
+
+        /// <summary>
+        /// The key of the aircraft vatSys has selected, as far as the chart is concerned. Its symbol is
+        /// drawn filled in, the way the ASD shows a selected track.
+        /// </summary>
+        internal string SelectedKey
+        {
+            get { return selectedKey; }
+            set { selectedKey = value; Invalidate(); }
+        }
+
+        private string selectedKey;
+
+        /// <summary>The colour this aircraft is drawn in: the handoff colour while a handoff is showing.</summary>
+        internal Color DrawColour(TrafficTarget target)
+        {
+            if (target == null) return traffic;
+
+            // A flight being handed to this controller flashes, but it wears its ordinary colour: there is
+            // no separate handoff colour any more.
+            return BaseTrafficColour(target);
+        }
+
+        /// <summary>True when this aircraft's label is blinking because of a handoff.</summary>
+        internal static bool HandoffFlashActive(TrafficTarget target)
+        {
+            if (target == null) return false;
+
+            return target.HandoffIn;
+        }
+
+        /// <summary>
+        /// True while the label of a flashing aircraft is in its hidden half. Flashing *is* the label
+        /// going away for half a second and coming back; the symbol and its trail stay put.
+        /// </summary>
+        internal bool LabelHidden(TrafficTarget target)
+        {
+            return !flashPhase && HandoffFlashActive(target);
         }
 
         /// <summary>
@@ -1338,29 +1422,22 @@ namespace AerodromeRadarPlugin
             }
         }
 
-        /// <summary>Shows an airport, centred on the middle of its runway system.</summary>
+        /// <summary>
+        /// Shows an airport, centred on the middle of its runway system. The range is left as it is: the
+        /// view keeps the controller's zoom (the default range until they change it), so picking an airport
+        /// no longer zooms in on the runway group by itself.
+        /// </summary>
         internal void SetAirport(AirportInfo value)
         {
             airport = value;
             centre = value == null ? null : value.RunwayCentre();
-            Fit();
-        }
 
-        /// <summary>
-        /// Centres on the runway middle and scales so the whole runway group fits. A single short
-        /// runway would fill the view on its own, so the range never goes below
-        /// <see cref="MinimumRangeNm"/> — otherwise none of the centreline extension is visible.
-        /// </summary>
-        internal void Fit()
-        {
             panX = 0;
             panY = 0;
 
             if (airport == null || centre == null) return;
 
-            rangeNm = Math.Max(MinimumRangeNm, airport.RadiusToFurthestThresholdNm());
             ApplyRangeToScale();
-
             OnViewChanged();
             Invalidate();
         }
@@ -1519,25 +1596,32 @@ namespace AerodromeRadarPlugin
             base.OnMouseDown(e);
             if (e.Button != MouseButtons.Left) return;
 
-            // A press on a label drags that label; anywhere else pans the chart.
+            // A press on a label drags that label; anywhere else pans the chart. A press that is let go
+            // again without moving is a click, and clicks on the callsign, the symbol and the remark row
+            // are handed to the window (see OnMouseUp).
+            pressed = e.Location;
+            pressedMoved = false;
+            pressStartedUtc = DateTime.UtcNow;
+
             string key;
             LabelBox box;
             if (HitTestLabel(e.Location, out key) && TryGetLabelBox(key, out box))
             {
                 draggingLabelKey = key;
                 draggingLabelGrab = new PointF(e.X - box.Box.X, e.Y - box.Box.Y);
-                Cursor = Cursors.SizeAll;
                 return;
             }
 
             dragging = true;
             lastMouse = e.Location;
-            Cursor = Cursors.SizeAll;
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
+
+            if (pressed != Point.Empty && (Math.Abs(e.X - pressed.X) > 3 || Math.Abs(e.Y - pressed.Y) > 3))
+                pressedMoved = true;
 
             if (draggingLabelKey != null)
             {
@@ -1563,18 +1647,95 @@ namespace AerodromeRadarPlugin
                 return;
             }
 
-            string key;
-            Cursor = HitTestLabel(e.Location, out key) ? Cursors.SizeAll : Cursors.Default;
+            // The pointer stays the ordinary one over a label: it can be dragged, but nothing about the
+            // cursor should suggest a resize.
+            Cursor = Cursors.Default;
         }
 
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
 
+            bool wasClick = e.Button == MouseButtons.Left && !pressedMoved && pressed != Point.Empty;
+            Point at = pressed;
+            bool doubleClick = doubleClickPending;
+            Point doubleClickAt = doubleClickPoint;
+
             dragging = false;
             draggingLabelKey = null;
+            pressed = Point.Empty;
             Cursor = Cursors.Default;
+            doubleClickPending = false;
+
+            if (wasClick) HandleClick(at, e.Location);
+
+            if (!doubleClick) return;
+
+            // Centring waits for the button to come back up, and only a quick double click counts: holding
+            // the button for longer than a second is a pan or a look, not a request to re-centre.
+            if (pressedMoved) return;
+            if ((DateTime.UtcNow - pressStartedUtc).TotalMilliseconds > DoubleClickHoldMs) return;
+
+            string key;
+            if (HitTestLabel(doubleClickAt, out key))
+            {
+                ClearLabelOffset(key);
+                return;
+            }
+
+            // A double click on an aircraft's beacon is left alone: the view keeps whatever the controller
+            // has set up, rather than jumping back to the centre of the airport.
+            if (HitTestSymbol(doubleClickAt) != null) return;
+
+            CentreView();
         }
+
+        /// <summary>
+        /// Works out what was clicked and tells the window about it: the callsign cell asks for the
+        /// aircraft menu, the position symbol for selecting the aircraft, the remark row for its editor.
+        /// </summary>
+        private void HandleClick(Point at, Point released)
+        {
+            if (Math.Abs(released.X - at.X) > 3 || Math.Abs(released.Y - at.Y) > 3) return;
+
+            foreach (LabelBox box in labels)
+            {
+                if (box == null || box.Target == null) continue;
+
+                // The symbol first: it is small and may sit under its own label.
+                float dx = at.X - box.Symbol.X;
+                float dy = at.Y - box.Symbol.Y;
+                if (dx * dx + dy * dy <= (SymbolRadius + SymbolClickSlack) * (SymbolRadius + SymbolClickSlack))
+                {
+                    if (TargetSelectRequested != null) TargetSelectRequested(box.Target);
+                    return;
+                }
+
+                if (!box.RemarkRow.IsEmpty && box.RemarkRow.Contains(at))
+                {
+                    // The point handed over is the top left corner of the remark row: the popup lines up with
+                    // the altitude row's left edge and sits just under it, wherever the click landed.
+                    if (RemarkRequested != null)
+                        RemarkRequested(box.Target,
+                            new Point((int)box.RemarkRow.Left, (int)box.RemarkRow.Top));
+
+                    return;
+                }
+
+                if (!box.CallsignCell.IsEmpty && box.CallsignCell.Contains(at))
+                {
+                    if (AircraftMenuRequested != null) AircraftMenuRequested(box.Target, released);
+                    return;
+                }
+            }
+        }
+
+        /// <summary>Where the left button went down, and whether it moved since.</summary>
+        private Point pressed = Point.Empty;
+        private bool pressedMoved;
+        private bool doubleClickPending;
+        private Point doubleClickPoint;
+        private DateTime pressStartedUtc = DateTime.MinValue;
 
         /// <summary>
         /// Double clicking a label puts it back where it was; anywhere else brings the centre point back
@@ -1584,16 +1745,32 @@ namespace AerodromeRadarPlugin
         {
             base.OnDoubleClick(e);
 
-            Point at = PointToClient(MousePosition);
-            string key;
+            // Nothing happens here: the click is remembered and acted on when the button comes back up, so
+            // that holding it down for a while does not re-centre the view.
+            doubleClickPending = true;
+            doubleClickPoint = PointToClient(MousePosition);
+        }
 
-            if (HitTestLabel(at, out key))
+        /// <summary>The target whose symbol is under a point, if any.</summary>
+        private TrafficTarget HitTestSymbol(Point at)
+        {
+            TrafficTarget best = null;
+            float bestDistance = SymbolRadius + SymbolClickSlack;
+
+            foreach (LabelBox box in labels)
             {
-                ClearLabelOffset(key);
-                return;
+                if (box.Target == null) continue;
+
+                float dx = at.X - box.Symbol.X;
+                float dy = at.Y - box.Symbol.Y;
+                float distance = (float)Math.Sqrt(dx * dx + dy * dy);
+                if (distance > bestDistance) continue;
+
+                best = box.Target;
+                bestDistance = distance;
             }
 
-            CentreView();
+            return best;
         }
 
         /// <summary>Puts the centre point back in the middle of the window; the zoom is left alone.</summary>
@@ -1640,7 +1817,7 @@ namespace AerodromeRadarPlugin
 
                 if (airport == null || centre == null)
                 {
-                    DrawCentred(g, font, "Select an airport", compass);
+                    DrawCentred(g, font, NoAirportMessage, compass);
                     return;
                 }
 
@@ -1996,11 +2173,16 @@ namespace AerodromeRadarPlugin
                 if (at.IsEmpty) continue;
                 if (!OnScreen(at)) continue;
 
-                DrawTarget(g, font, smallFont, target, at);
+                DrawTarget(g, font, smallFont, target, at, LabelHidden(target));
             }
 
             // Leader lines last, so they run over the chart rather than under it.
-            foreach (LabelBox box in labels) DrawLeader(g, box);
+            foreach (LabelBox box in labels)
+            {
+                if (box.Hidden) continue;
+
+                DrawLeader(g, box);
+            }
         }
 
         /// <summary>True when a point is inside the control, or close enough to its edge to matter.</summary>
@@ -2010,12 +2192,14 @@ namespace AerodromeRadarPlugin
                 && at.Y >= -OffscreenMargin && at.Y <= Height + OffscreenMargin;
         }
 
-        private void DrawTarget(Graphics g, Font font, Font smallFont, TrafficTarget target, PointF now)
+        private void DrawTarget(Graphics g, Font font, Font smallFont, TrafficTarget target, PointF now,
+            bool hideLabel)
         {
             if (now.IsEmpty) return;
 
-            // One colour per aircraft, from its flight plan; vatSys' own data is taken as it comes.
-            Color colour = BaseTrafficColour(target);
+            // One colour per aircraft, from its flight plan; vatSys' own data is taken as it comes. A
+            // handoff that is coming to this controller, or one that has just been accepted, flashes.
+            Color colour = DrawColour(target);
             Color labelColour = colour;
 
             DrawHistory(g, target, colour);
@@ -2028,9 +2212,20 @@ namespace AerodromeRadarPlugin
             {
                 g.DrawEllipse(pen, now.X - SymbolRadius, now.Y - SymbolRadius, SymbolRadius * 2, SymbolRadius * 2);
                 g.FillEllipse(brush, now.X - 1.5f, now.Y - 1.5f, 3f, 3f);
+
+                // A selected aircraft wears a second ring outside its symbol: the symbol itself is left as it
+                // is, so the selection reads at a glance without hiding the aircraft.
+                if (selectedKey != null && string.Equals(selectedKey, target.Key, StringComparison.OrdinalIgnoreCase))
+                {
+                    float ring = SymbolRadius + SelectionRingGap;
+                    g.DrawEllipse(pen, now.X - ring, now.Y - ring, ring * 2, ring * 2);
+                }
             }
 
-            DrawLabel(g, font, smallFont, target, now, labelColour);
+            // A handoff blinks the label: hidden for half a second, then back. A blinking label is laid
+            // out as usual and simply not drawn, so it can still be grabbed and dragged while it is in
+            // its hidden half.
+            DrawLabel(g, font, smallFont, target, now, labelColour, !hideLabel);
         }
 
         /// <summary>
@@ -2087,7 +2282,8 @@ namespace AerodromeRadarPlugin
             return string.IsNullOrEmpty(second) ? null : second;
         }
 
-        private void DrawLabel(Graphics g, Font font, Font smallFont, TrafficTarget target, PointF now, Color colour)
+        private void DrawLabel(Graphics g, Font font, Font smallFont, TrafficTarget target, PointF now,
+            Color colour, bool draw)
         {
             TrafficKind kind = KindOf(target);
 
@@ -2115,6 +2311,13 @@ namespace AerodromeRadarPlugin
                         ? LevelTextWithTrend(target.AltitudeFt, target.OnGround, target.VerticalSpeedFpm)
                         : null,
                     ShowLabelField(LabelField.Speed) ? target.SpeedText : null
+                },
+                new string[]
+                {
+                    // The operator data, at the foot of the label, the way the ASD puts it there. The row
+                    // is always reserved — an empty one draws nothing — so it can be clicked to type the
+                    // first remark.
+                    target.Remark
                 }
             };
 
@@ -2146,7 +2349,17 @@ namespace AerodromeRadarPlugin
                     used += sizes[row][column].Width;
                 }
 
-                if (!rowUsed) continue;
+                // The remark row keeps its height even when it is empty: that strip is what is clicked to
+                // type the first remark, and it has to sit inside the label box to be hit.
+                if (!rowUsed && row != cells.Length - 1) continue;
+
+                if (!rowUsed)
+                {
+                    // MeasureString("") has no height, so the row's own font says how tall the strip is.
+                    height += RowFont(cells, row, font, smallFont).GetHeight(g) * LabelRowPitch;
+                    rowWidth[row] = 1f;
+                    continue;
+                }
 
                 if (row == 0 && sizes[0].Length > 0) callsignColumn = sizes[0][0].Width;
 
@@ -2185,7 +2398,12 @@ namespace AerodromeRadarPlugin
             if (cells.Length > 1 && !string.IsNullOrEmpty(cells[1][1]))
                 placement.SecondRowCellX = box.X + sizes[1][0].Width + gap;
 
+            placement.Target = target;
+            placement.Hidden = !draw;
+
             labels.Add(placement);
+
+            if (!draw) return;                      // laid out and hittable, just not painted
 
             using (var brush = new SolidBrush(colour))
             {
@@ -2194,7 +2412,19 @@ namespace AerodromeRadarPlugin
                 for (int row = 0; row < cells.Length; row++)
                 {
                     int used = CountCells(cells[row]);
-                    if (used == 0) continue;
+
+                    // The remark row stays even when it is empty: it is the strip that is clicked to add one.
+                    if (used == 0 && row != cells.Length - 1) continue;
+
+                    if (used == 0)
+                    {
+                        Font emptyFont = RowFont(cells, row, font, smallFont);
+                        float emptyRow = emptyFont.GetHeight(g) * LabelRowPitch;
+                        // As wide as the label: that whole strip is the click target.
+                        placement.RemarkRow = new RectangleF(box.X, y, Math.Max(1f, width), emptyRow);
+                        y += emptyRow;
+                        continue;
+                    }
 
                     Font rowFont = row == 0 ? font : smallFont;
                     float rowHeight = sizes[row][0].Height * LabelRowPitch;
@@ -2219,9 +2449,19 @@ namespace AerodromeRadarPlugin
                         if (row != 0) x += sizes[row][column].Width;
                     }
 
+                    // The remark row is the one a click opens the editor from, so remember where it is.
+                    if (row == cells.Length - 1)
+                        placement.RemarkRow = new RectangleF(box.X, y, Math.Max(1f, rowWidth[row]), rowHeight);
+
                     y += rowHeight;
                 }
             }
+        }
+
+        /// <summary>The font a row is drawn in: the big one for the callsign, the small one for the rest.</summary>
+        private static Font RowFont(string[][] cells, int row, Font font, Font smallFont)
+        {
+            return row == 0 ? font : smallFont;
         }
 
         /// <summary>How many fields of a label row actually hold something.</summary>
@@ -2669,3 +2909,4 @@ namespace AerodromeRadarPlugin
         }
     }
 }
+

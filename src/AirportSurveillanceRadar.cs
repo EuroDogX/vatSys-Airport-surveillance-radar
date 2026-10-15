@@ -1,4 +1,4 @@
-// Aerodrome Radar — a window that shows an airport's runway layout.
+// Airport Surveillance Radar — a window that shows an airport's runway layout.
 //
 // Pick an airport from the menu; the window centres on the middle
 // the runway system and draws every runway as a filled strip with its designators at the thresholds
@@ -6,10 +6,10 @@
 // coordinates (vatsys.Conversions.CalculateTrack), never taken from the painted number — the readout
 // under the list shows both, so the difference is visible at a glance.
 //
-//     Main window -> Tools -> Aerodrome Radar
-//     ASD window  -> Tools -> Aerodrome Radar
+//     Main window -> Windows -> Airport Surveillance Radar
+//     (the child windows share the same list, and get no second entry)
 //
-// Log: AerodromeRadar.log next to the DLL.
+// Log: AirportSurveillanceRadar.log next to the DLL.
 // Settings: one settings.json next to the DLL, written by "Save settings" in the menu and read back on
 // the next start. The colours live in the same file, in their own section, written as soon as they change.
 // Until "Save settings" is used, the window starts from the defaults in ApplyDefaultSettings().
@@ -28,15 +28,18 @@ using System.Windows.Forms;
 using vatsys;
 using vatsys.Plugin;
 
-namespace AerodromeRadarPlugin
+namespace Asr
 {
     [Export(typeof(IPlugin))]
-    public class AerodromeRadarPlugin : IPlugin
+    public class AsrPlugin : IPlugin
     {
-        internal const string PluginName = "Aerodrome Radar";
-        internal const string ConfigFileName = "AerodromeRadar.config";      // read once, from the build before settings.json
+        internal const string PluginName = "Airport Surveillance Radar";
+
+        /// <summary>The short name used in code and on the title bar, as "ASR".</summary>
+        internal const string PluginCode = "asr";
+        internal const string ConfigFileName = "AirportSurveillanceRadar.config";      // read once, from the build before settings.json
         internal const string LegacyConfigFileName = "AirportRunways.config";  // and once from the name before that
-        internal const string LogFileName = "AerodromeRadar.log";
+        internal const string LogFileName = "AirportSurveillanceRadar.log";
 
         private const int MaxLogBytes = 512 * 1024;
 
@@ -68,7 +71,7 @@ namespace AerodromeRadarPlugin
             TrafficStore.Update(updated);
         }
 
-        public AerodromeRadarPlugin()
+        public AsrPlugin()
         {
             try
             {
@@ -204,9 +207,8 @@ namespace AerodromeRadarPlugin
         }
 
         /// <summary>
-        /// One entry in the main window's Tools menu and one in the ASD window's. vatSys filters the
-        /// shared plug-in list per window, so each needs its own item - a ToolStripItem can only have
-        /// one parent.
+        /// One entry, in the main window's Windows menu only. The ASD and the other child windows share that
+        /// same plug-in list, so an entry there would only be a duplicate.
         /// </summary>
         private static void RegisterMenuOnUiThread()
         {
@@ -218,26 +220,92 @@ namespace AerodromeRadarPlugin
                 {
                     foreach (CustomToolStripMenuItemWindowType type in new CustomToolStripMenuItemWindowType[]
                     {
-                        CustomToolStripMenuItemWindowType.Main,
-                        CustomToolStripMenuItemWindowType.ASD
+                        CustomToolStripMenuItemWindowType.Main
                     })
                     {
                         var item = new ToolStripMenuItem(PluginName);
-                        item.Name = "AerodromeRadarPlugin_Launcher";
-                        item.ToolTipText = "Runway layout of an airport, with the centreline extensions";
+                        item.Name = "AirportSurveillanceRadarPlugin_Launcher";
                         item.Click += delegate { ShowWindow(); };
 
                         MMI.AddCustomMenuItem(new CustomToolStripMenuItem(
-                            type, CustomToolStripMenuItemCategory.Tools, item));
+                            type, CustomToolStripMenuItemCategory.Windows, item));
                         MenuItems.Add(item);
                     }
 
-                    Log("Tools -> " + PluginName + " registered (main and ASD windows)");
+                    Log("Windows -> " + PluginName + " registered (main window only)");
+
+                    // "Start with vatSys": wait until its main window is really up, then a few seconds more,
+                    // and open. The window is shown through vatSys' own Show(owner) and EnsureWindowVisible,
+                    // so it comes up where its own tool windows do.
+                    if (StartWithVatSysSetting()) StartOpenAfterMainWindow();
+
+
                 }
                 catch (Exception ex)
                 {
                     Log("could not register the menu item: " + Describe(ex));
                 }
+            }
+        }
+
+        /// <summary>True unless settings.json says not to start with vatSys.</summary>
+        private static bool StartWithVatSysSetting()
+        {
+            try
+            {
+                string value;
+                if (LoadSettings().TryGetValue("openonstart", out value)) return value != "0";
+
+                return true;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        /// <summary>How often to look for that main window, while it is not there yet.</summary>
+        private const int MainWindowPollMs = 200;
+
+        private static Timer openTimer;
+        private static bool openStarted;
+
+        /// <summary>
+        /// Opens the chart as soon as vatSys' main window is up and visible, with no further delay. Called
+        /// on the UI thread from the menu registration, so the timer ticks on the UI thread.
+        /// </summary>
+        private static void StartOpenAfterMainWindow()
+        {
+            if (openStarted) return;
+            openStarted = true;
+
+            try
+            {
+                openTimer = new Timer();
+                openTimer.Interval = MainWindowPollMs;
+                openTimer.Tick += delegate { OpenWhenMainWindowReady(); };
+                openTimer.Start();
+            }
+            catch (Exception ex)
+            {
+                Log("could not start the open timer: " + Describe(ex));
+            }
+        }
+
+        private static void OpenWhenMainWindowReady()
+        {
+            try
+            {
+                Form main = MainFormIfReady();
+                if (main == null || !main.Visible) return;          // not up yet; keep looking
+
+                openTimer.Stop();
+                Log("vatSys' main window is up: opening the window");
+                ShowWindow();
+            }
+            catch (Exception ex)
+            {
+                Log("could not open the window: " + Describe(ex));
             }
         }
 
@@ -247,16 +315,20 @@ namespace AerodromeRadarPlugin
             {
                 if (window == null || window.IsDisposed)
                 {
+                    // No Owner and no TopMost: the window is a vatSys BaseForm, and vatSys knows how to put
+                    // one of those where it belongs (see ShowWindowForVatSys below).
                     window = new RunwayWindow();
                     Form main = MainFormIfReady();
-                    if (main != null) window.Owner = main;
+                    if (main != null) window.Show(main);
                     Log("window created");
                 }
+                else
+                {
+                    window.Show();
+                }
 
-                window.Show();
                 if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
-                window.BringToFront();
-                window.Activate();
+                window.RaiseLikeVatSys();
             }
             catch (Exception ex)
             {
@@ -423,9 +495,6 @@ namespace AerodromeRadarPlugin
         private ToolStripMenuItem ringsLabelCountItem;
         private ToolStripMenuItem ringsNumberEveryItem;
         private ToolStripMenuItem ringsLabelRotateItem;
-        private TrackBar ringsLabelSlider;
-        private ToolStripControlHost ringsLabelHost;
-        private bool ringsSliderBusy;
 
         // Every value in the menu, each with its own box; they are created once and reused.
         private readonly List<MenuField> menuFields = new List<MenuField>();
@@ -443,6 +512,7 @@ namespace AerodromeRadarPlugin
         private ToolStripMenuItem compassItem;
         private ToolStripMenuItem alwaysOnTopItem;
         private ToolStripMenuItem saveSettingsItem;
+        private ToolStripMenuItem startWithVatSysItem;
         private ToolStripMenuItem markEveryItem;
         private ToolStripMenuItem hideAboveItem;
         private ToolStripMenuItem hideBelowItem;
@@ -453,7 +523,7 @@ namespace AerodromeRadarPlugin
 
         internal RunwayWindow()
         {
-            Text = AerodromeRadarPlugin.PluginName;
+            Text = AsrPlugin.PluginCode.ToUpperInvariant();
 
             // The window opens at its smallest size: a chart is glanced at far more often than it is
             // studied, and it is resized by dragging when it is not.
@@ -461,12 +531,14 @@ namespace AerodromeRadarPlugin
             Size = MinimumSize;
             HideOnClose = true;
 
-            // vatSys' tool windows come with a close button only. This one asks for the minimise box as
-            // well — no maximise: the window is meant to stay a window, and the chart is zoomed with the
-            // wheel instead. The border style is set first, since a fixed tool window ignores the box.
-            FormBorderStyle = FormBorderStyle.Sizable;
-            MinimizeBox = true;
-            MaximizeBox = false;
+            // vatSys' BaseForm paints its own title bar, so the buttons are asked for through its own
+            // properties rather than through the window style. Close, minimise and maximise: the maximise
+            // button turns into the "back to a window" button while the window is maximised, which is
+            // vatSys' own behaviour.
+            HasCloseButton = true;
+            HasMinimizeButton = true;
+            HasMaximizeButton = true;
+            Resizeable = true;
 
             // vatSys' own windows close on a middle click; on a chart that is being panned and poked at
             // that is far too easy to hit, so this window does not.
@@ -646,7 +718,7 @@ namespace AerodromeRadarPlugin
                     Repaint();
                 });
 
-            ringsLabelCountItem = AddField(null, "Label count (0 = off)", 60,
+            ringsLabelCountItem = AddField(null, "Label count (0 = off, max 8)", 60,
                 delegate { return diagram.RingLabelCount.ToString(CultureInfo.InvariantCulture); },
                 delegate(string text)
                 {
@@ -654,8 +726,7 @@ namespace AerodromeRadarPlugin
                     if (!NumberInRange(text, 0, RunwayDiagram.MaximumRingLabelCount, 1, out value)) return;
 
                     diagram.RingLabelCount = (int)Math.Round(value);
-                    RefreshRingSlider();
-                    Repaint();
+                            Repaint();
                 });
 
             // How often a ring writes its distance: every ring, every second one, and so on.
@@ -675,26 +746,9 @@ namespace AerodromeRadarPlugin
             AddFieldTo(ringsRoot.DropDownItems, FieldFor("Count (0 = auto)"));
             AddFieldTo(ringsRoot.DropDownItems, FieldFor("Spacing km (0 = auto)"));
             ringsRoot.DropDownItems.Add(new ToolStripSeparator());
-            AddFieldTo(ringsRoot.DropDownItems, FieldFor("Label count (0 = off)"));
+            AddFieldTo(ringsRoot.DropDownItems, FieldFor("Label count (0 = off, max 8)"));
             AddFieldTo(ringsRoot.DropDownItems, FieldFor("Number every (rings)"));
             AddFieldTo(ringsRoot.DropDownItems, FieldFor("Labels rotate (deg)"));
-
-            // One slider for all of them as well, for dragging the whole set round.
-            ringsLabelSlider = new TrackBar();
-            ringsLabelSlider.Minimum = 0;
-            ringsLabelSlider.Maximum = 360;
-            ringsLabelSlider.TickFrequency = 30;
-            ringsLabelSlider.SmallChange = 1;
-            ringsLabelSlider.LargeChange = 15;
-            ringsLabelSlider.ValueChanged += delegate { RingSliderMoved(); };
-
-            var sliderHost = new ToolStripControlHost(ringsLabelSlider);
-            sliderHost.AutoSize = false;
-            sliderHost.Width = 220;
-            sliderHost.Height = 42;
-            sliderHost.Margin = new Padding(6, 0, 6, 2);
-            ringsLabelHost = sliderHost;
-            ringsRoot.DropDownItems.Add(sliderHost);
 
             fieldsRoot = new ToolStripMenuItem("Label Fields");
             foreach (RunwayDiagram.LabelField field in RunwayDiagram.AllLabelFields())
@@ -765,11 +819,11 @@ namespace AerodromeRadarPlugin
                 });
 
             parallelItem = new ToolStripMenuItem("Parallel to Screen");
-            parallelItem.ToolTipText =
-                "turn the view so the runway runs along a screen edge";
 
-            string[] directions = new string[] { "North Up", "North Right", "North Down", "North Left" };
-            double[] screenBearings = new double[] { 0, 90, 180, 270 };
+            // Three presets only: up, left and right. There is no "down" — the runway pointing down the
+            // screen is the same picture as up, just read from the other end.
+            string[] directions = new string[] { "North Up", "North Left", "North Right" };
+            double[] screenBearings = new double[] { 0, 270, 90 };
 
             for (int i = 0; i < directions.Length; i++)
             {
@@ -792,15 +846,16 @@ namespace AerodromeRadarPlugin
             compassItem.CheckOnClick = false;
             compassItem.Click += delegate { ToggleCompass(); };
 
+
+
+            startWithVatSysItem = new ToolStripMenuItem("Start with vatSys");
+            startWithVatSysItem.Click += delegate { ToggleStartWithVatSys(); };
+
             saveSettingsItem = new ToolStripMenuItem("Save settings");
-            saveSettingsItem.ToolTipText = "write every setting below, and the colours, into settings.json,"
-                + " so the next start begins with them";
             saveSettingsItem.Click += delegate { SaveSettingsNow(); };
 
             alwaysOnTopItem = new ToolStripMenuItem("Always on top");
             alwaysOnTopItem.CheckOnClick = false;
-            alwaysOnTopItem.ToolTipText =
-                "keep this window above vatSys' other windows, without making it a topmost window";
             alwaysOnTopItem.Click += delegate { ToggleAlwaysOnTop(); };
 
             // How often the distance is written along an extension: 1 = every mark.
@@ -879,11 +934,60 @@ namespace AerodromeRadarPlugin
             chartMenu.Items.Add(groundItem);
             chartMenu.Items.Add(compassItem);
             chartMenu.Items.Add(altitudeRoot);
+
+            // The two window switches share a section of their own, away from the chart settings.
+            chartMenu.Items.Add(new ToolStripSeparator());
             chartMenu.Items.Add(alwaysOnTopItem);
+            chartMenu.Items.Add(startWithVatSysItem);
             chartMenu.Items.Add(new ToolStripSeparator());
             chartMenu.Items.Add(saveSettingsItem);
 
             diagram.ContextMenuStrip = chartMenu;
+
+            // A handoff flashes: the phase is turned over twice a second, and only while something is
+            // actually flashing, so the chart is not repainted for nothing.
+            // The timer runs at twice the flash rate: a handoff that arrives hides its label at once, and
+            // the label then blinks for half a second at a time.
+            flashTimer = new Timer();
+            flashTimer.Interval = 250;
+            // The timer also keeps the chart's idea of what is selected in step with vatSys, so a click in
+            // the main radar (or the ASD) rings the aircraft on this chart as well.
+            flashTimer.Tick += delegate
+            {
+                SyncSelectionFromVatSys();
+
+                if (!Visible) return;
+
+                if (!TrafficStore.AnyHandoffFlashing())
+                {
+                    // Nothing is flashing any more: make sure the labels are back in the visible half at
+                    // once, instead of waiting for the next thing that repaints the chart.
+                    flashTick = 0;
+                    flashingSeen = false;
+
+                    if (!diagram.FlashPhase) diagram.FlashPhase = true;
+
+                    return;
+                }
+
+                if (!flashingSeen)
+                {
+                    // A handoff has just appeared: start with the hidden half so it is noticed immediately.
+                    flashingSeen = true;
+                    flashTick = 0;
+                    diagram.FlashPhase = false;
+                    return;
+                }
+
+                if (++flashTick % 2 == 0) diagram.FlashPhase = !diagram.FlashPhase;
+            };
+            flashTimer.Start();
+
+            // Clicks on the chart that vatSys has to act on: the callsign opens its aircraft menu, the
+            // symbol selects the aircraft, the remark row opens the operator-data editor.
+            diagram.AircraftMenuRequested += delegate(TrafficTarget target, Point at) { OpenAircraftMenu(target, at); };
+            diagram.TargetSelectRequested += delegate(TrafficTarget target) { SelectAircraft(target); };
+            diagram.RemarkRequested += delegate(TrafficTarget target, Point at) { EditRemark(target, at); };
 
             // The same menu anywhere in the window, not just on the chart.
             ContextMenuStrip = chartMenu;
@@ -901,7 +1005,8 @@ namespace AerodromeRadarPlugin
             {
                 string icao = airport.Icao;
 
-                var item = new ToolStripMenuItem(icao + "  " + airport.Name);
+                // The ICAO alone: the name is long, and the list is easier to scan without it.
+                var item = new ToolStripMenuItem(icao);
                 item.CheckOnClick = false;
                 item.Click += delegate { SelectAirport(icao); };
                 airportRoot.DropDownItems.Add(item);
@@ -909,6 +1014,20 @@ namespace AerodromeRadarPlugin
         }
 
         /// <summary>The range rings, on or off.</summary>
+
+
+        /// <summary>Whether the window opens a few seconds after vatSys has started.</summary>
+        internal bool StartWithVatSys
+        {
+            get { return startWithVatSys; }
+        }
+
+        private void ToggleStartWithVatSys()
+        {
+            startWithVatSys = !startWithVatSys;
+            Repaint();
+        }
+
         private void ToggleDistanceKind(RunwayDiagram.TrafficKind kind)
         {
             diagram.SetShowsDistance(kind, !diagram.ShowsDistance(kind));
@@ -934,34 +1053,6 @@ namespace AerodromeRadarPlugin
         }
 
         /// <summary>How many rings; 0 means as many as fit inside the range.</summary>
-        /// <summary>
-        /// Keeps the slider in step with the ring labels: it is only usable while there are some, and it
-        /// shows the angle in force. Called whenever the count or the angle changes, so the slider works
-        /// straight after a count is typed into the menu rather than only the next time the menu opens.
-        /// </summary>
-        private void RefreshRingSlider()
-        {
-            if (ringsLabelSlider == null) return;
-
-            ringsLabelSlider.Enabled = diagram.RingLabelCount > 0;
-
-            int wanted = (int)Math.Round(diagram.RingLabelOffset) % 360;
-            if (wanted < 0) wanted += 360;
-
-            if (ringsLabelSlider.Value == wanted) return;
-
-            // Setting the slider raises ValueChanged, which must not write the value back.
-            ringsSliderBusy = true;
-            try
-            {
-                ringsLabelSlider.Value = wanted;
-            }
-            finally
-            {
-                ringsSliderBusy = false;
-            }
-        }
-
         private void SetRingCount(int count)
         {
             diagram.RingCount = count;
@@ -973,19 +1064,10 @@ namespace AerodromeRadarPlugin
         {
             if (ValuePrompt.TryParse(text, minimum, maximum, step, out value)) return true;
 
-            AerodromeRadarPlugin.Log("menu: \"" + (text ?? string.Empty) + "\" is not a number in "
+            AsrPlugin.Log("menu: \"" + (text ?? string.Empty) + "\" is not a number in "
                 + minimum.ToString(CultureInfo.InvariantCulture) + " - "
                 + maximum.ToString(CultureInfo.InvariantCulture));
             return false;
-        }
-
-        /// <summary>The slider in the menu: one drag turns every ring label round the chart.</summary>
-        private void RingSliderMoved()
-        {
-            if (ringsSliderBusy || ringsLabelSlider == null) return;
-
-            diagram.RingLabelOffset = ringsLabelSlider.Value;
-            Repaint();
         }
 
         private void ToggleLabelField(RunwayDiagram.LabelField field)
@@ -1007,37 +1089,26 @@ namespace AerodromeRadarPlugin
         {
             BuildAirportItems();
 
-            airportRoot.ToolTipText = diagram.Airport == null
-                ? "pick the airport to draw"
-                : "showing " + diagram.Airport.Icao;
 
             foreach (ToolStripItem item in airportRoot.DropDownItems)
             {
                 var entry = item as ToolStripMenuItem;
                 if (entry == null) continue;
 
-                entry.Checked = diagram.Airport != null && entry.Text.StartsWith(diagram.Airport.Icao + "  ");
+                entry.Checked = diagram.Airport != null && entry.Text == diagram.Airport.Icao;
             }
 
             // Captions stay put while the menu is open: an entry whose text got wider would make the
             // drop-down lay itself out again under the mouse, and the highlight would jump to whichever
             // entry ended up under it. The state is the tick, and the detail is in the tooltip.
             extensionMarksItem.Checked = diagram.ExtensionMarksVisible;
-            extensionMarksItem.ToolTipText = "marks along the extensions: "
-                + (diagram.ExtensionMarksVisible ? "on" : "off") + ", "
-                + diagram.ExtensionMarkDistancesKm().Count + " per side";
 
             markLabelsItem.Checked = diagram.ExtensionMarkLabels;
-            markLabelsItem.ToolTipText = "write the distance beside each mark: "
-                + (diagram.ExtensionMarkLabels ? "on" : "off");
 
             reminderItem.Checked = diagram.ReminderLine;
-            reminderItem.ToolTipText = "reminder line: " + (diagram.ReminderLine ? "on" : "off")
-                + (diagram.ReminderDrawn() ? ", drawn" : ", hidden");
 
             ringsShowItem.Checked = diagram.RingsVisible;
 
-            RefreshRingSlider();
 
             foreach (ToolStripItem item in fieldsRoot.DropDownItems)
             {
@@ -1064,8 +1135,6 @@ namespace AerodromeRadarPlugin
                     if (entry.Text != RunwayDiagram.KindName(kind)) continue;
 
                     entry.Checked = diagram.ShowsDistance(kind);
-                    entry.ToolTipText = "distance in the label for " + RunwayDiagram.KindName(kind).ToLowerInvariant()
-                        + ": " + (diagram.ShowsDistance(kind) ? "on" : "off");
                     break;
                 }
             }
@@ -1080,21 +1149,17 @@ namespace AerodromeRadarPlugin
                     if (entry.Text != RunwayDiagram.KindName(kind)) continue;
 
                     entry.Checked = diagram.ShowsRunway(kind);
-                    entry.ToolTipText = "runway in the label for " + RunwayDiagram.KindName(kind).ToLowerInvariant()
-                        + ": " + (diagram.ShowsRunway(kind) ? "on" : "off");
                     break;
                 }
             }
 
             trafficItem.Checked = diagram.ShowTraffic;
-            trafficItem.ToolTipText = "show traffic: " + (diagram.ShowTraffic ? "on" : "off");
             groundItem.Checked = diagram.ShowGround;
-            groundItem.ToolTipText = "show aircraft on the ground: " + (diagram.ShowGround ? "on" : "off");
             compassItem.Checked = diagram.ShowCompass;
-            compassItem.ToolTipText = "compass letters: " + (diagram.ShowCompass ? "on" : "off");
+
+
+            startWithVatSysItem.Checked = startWithVatSys;
             alwaysOnTopItem.Checked = alwaysOnTop;
-            alwaysOnTopItem.ToolTipText = "keep this window above vatSys' windows: "
-                + (alwaysOnTop ? "on" : "off");
 
             // The colours: each entry marks the ones the user changed.
             if (colourItems != null)
@@ -1106,9 +1171,6 @@ namespace AerodromeRadarPlugin
                 }
             }
 
-            coloursResetItem.ToolTipText = diagram.Palette.OverriddenCount == 0
-                ? "no colour has been changed"
-                : diagram.Palette.OverriddenCount + " colour(s) changed";
 
             // Every box shows the value in force, and every hosted control sits on the menu's colour.
             FillFields();
@@ -1123,7 +1185,7 @@ namespace AerodromeRadarPlugin
         {
             if (!diagram.AlignParallelToScreen(screenBearingDeg))
             {
-                AerodromeRadarPlugin.Log("Parallel to Screen: no runway to align to");
+                AsrPlugin.Log("Parallel to Screen: no runway to align to");
                 return;
             }
 
@@ -1199,7 +1261,7 @@ namespace AerodromeRadarPlugin
                 Color wanted;
                 if (!ChartColours.TryParseColour(text, out wanted))
                 {
-                    AerodromeRadarPlugin.Log("colours: \"" + text + "\" is not a colour");
+                    AsrPlugin.Log("colours: \"" + text + "\" is not a colour");
                     return;
                 }
 
@@ -1252,7 +1314,7 @@ namespace AerodromeRadarPlugin
                 {
                     // The colours used to live in setting.json (singular); read them once so an existing
                     // choice is not lost — the next change writes them into settings.json.
-                    string legacy = SettingFile.LegacyPathFor(AerodromeRadarPlugin.PluginDirectory());
+                    string legacy = SettingFile.LegacyPathFor(AsrPlugin.PluginDirectory());
                     if (!string.Equals(legacy, ColoursPath(), StringComparison.OrdinalIgnoreCase))
                         saved = SettingFile.Load(legacy, "colours");
                 }
@@ -1267,7 +1329,7 @@ namespace AerodromeRadarPlugin
                     Color colour;
                     if (!ChartColours.TryParseColour(text, out colour))
                     {
-                        AerodromeRadarPlugin.Log("colours: ignoring \"" + text + "\" for " + name);
+                        AsrPlugin.Log("colours: ignoring \"" + text + "\" for " + name);
                         continue;
                     }
 
@@ -1278,13 +1340,13 @@ namespace AerodromeRadarPlugin
             }
             catch (Exception ex)
             {
-                AerodromeRadarPlugin.Log("could not read setting.json: " + AerodromeRadarPlugin.Describe(ex));
+                AsrPlugin.Log("could not read setting.json: " + AsrPlugin.Describe(ex));
             }
         }
 
         private static string ColoursPath()
         {
-            return SettingFile.PathFor(AerodromeRadarPlugin.PluginDirectory());
+            return SettingFile.PathFor(AsrPlugin.PluginDirectory());
         }
 
         /// <summary>Ground traffic on or off.</summary>
@@ -1303,6 +1365,216 @@ namespace AerodromeRadarPlugin
             compassItem.Checked = diagram.ShowCompass;
 
             Repaint();
+        }
+
+        // ------------------------------------------------------------------ clicks that vatSys owns
+
+        // The chart only says which aircraft was clicked; what happens next is vatSys' own doing, which is
+        // why these live here rather than in the control. Everything runs on the UI thread, inside a mouse
+        // click, and is defensive: in the self test (or before vatSys is up) the calls simply do nothing.
+
+        /// <summary>The live vatSys track for a snapshot, found through the aircraft it belongs to.</summary>
+        private static Track TrackOf(TrafficTarget target)
+        {
+            if (target == null) return null;
+
+            try
+            {
+                // vatSys looks a track up from whatever object it is handed, and which one works depends
+                // on how the aircraft reached us, so each is tried in turn.
+                if (target.Pilot != null)
+                {
+                    Track byPilot = MMI.FindTrack(target.Pilot);
+                    if (byPilot != null) return byPilot;
+                }
+
+                if (target.Radar != null)
+                {
+                    Track byRadar = MMI.FindTrack(target.Radar);
+                    if (byRadar != null) return byRadar;
+                }
+
+                if (target.Fdr != null)
+                {
+                    Track byPlan = MMI.FindTrack(target.Fdr);
+                    if (byPlan != null) return byPlan;
+                }
+
+                if (!string.IsNullOrEmpty(target.Callsign))
+                {
+                    Track byCallsign = MMI.FindTrack(target.Callsign);
+                    if (byCallsign != null) return byCallsign;
+                }
+
+                AsrPlugin.Log("no track found for " + target.Label + " (pilot="
+                    + (target.Pilot != null) + ", radar=" + (target.Radar != null)
+                    + ", fdr=" + (target.Fdr != null) + ")");
+
+                return null;
+            }
+            catch (Exception ex)
+            {
+                AsrPlugin.Log("could not find the track: " + AsrPlugin.Describe(ex));
+                return null;
+            }
+        }
+
+        /// <summary>Left click on a label's callsign: vatSys' own aircraft menu, at the mouse.</summary>
+        private void OpenAircraftMenu(TrafficTarget target, Point at)
+        {
+            try
+            {
+                Track track = TrackOf(target);
+                if (track == null)
+                {
+                    AsrPlugin.Log("no track for " + (target == null ? "?" : target.Label)
+                        + ", so no aircraft menu");
+                    return;
+                }
+
+                MMI.OpenAircraftMenu(track, PointToScreen(at), false);
+            }
+            catch (Exception ex)
+            {
+                AsrPlugin.Log("could not open the aircraft menu: " + AsrPlugin.Describe(ex));
+            }
+        }
+
+        /// <summary>Left click on a position symbol: select the aircraft, the way the ASD does.</summary>
+        private void SelectAircraft(TrafficTarget target)
+        {
+            try
+            {
+                Track track = TrackOf(target);
+                if (track == null) return;
+
+                MMI.SelectOrDeselectTrack(track);
+
+                // The chart shows the selection too, so a click gives an answer even when the ASD window
+                // is not on screen.
+                diagram.SelectedKey = ReferenceEquals(MMI.SelectedTrack, track) ? target.Key : null;
+                AsrPlugin.Log("selected " + (target == null ? "?" : target.Label)
+                    + " (vatSys selected: " + (MMI.SelectedTrack == null ? "none" : "yes") + ")");
+            }
+            catch (Exception ex)
+            {
+                AsrPlugin.Log("could not select the track: " + AsrPlugin.Describe(ex));
+            }
+        }
+
+        /// <summary>
+        /// Follows vatSys' own selection: whatever is selected in the main radar or the ASD wears the ring
+        /// on this chart too, and it goes away again when nothing is selected. Cheap enough to run on every
+        /// tick of the flash timer, because the tracks are compared by their flight plan, pilot or radar
+        /// track rather than by looking each one up.
+        /// </summary>
+        private void SyncSelectionFromVatSys()
+        {
+            try
+            {
+                Track selected = MMI.SelectedTrack;
+
+                string wanted = null;
+                if (selected != null)
+                {
+                    FDP2.FDR fdr = selected.GetFDR();
+                    RDP.RadarTrack radar = selected.GetRadarTrack();
+                    NetworkPilot pilot = selected.GetPilot();
+
+                    foreach (TrafficTarget target in TrafficStore.Snapshot())
+                    {
+                        if (target == null) continue;
+
+                        bool same = (fdr != null && ReferenceEquals(target.Fdr, fdr))
+                            || (radar != null && ReferenceEquals(target.Radar, radar))
+                            || (pilot != null && ReferenceEquals(target.Pilot, pilot));
+
+                        if (!same) continue;
+
+                        wanted = target.Key;
+                        break;
+                    }
+                }
+
+                if (string.Equals(diagram.SelectedKey, wanted, StringComparison.OrdinalIgnoreCase)) return;
+
+                diagram.SelectedKey = wanted;
+            }
+            catch (Exception ex)
+            {
+                AsrPlugin.Log("could not follow vatSys' selection: " + AsrPlugin.Describe(ex));
+            }
+        }
+
+        /// <summary>Left click on the label's remark row: edit the operator data, as the ASD's popup does.</summary>
+        private void EditRemark(TrafficTarget target, Point at)
+        {
+            if (target == null) return;
+
+            AsrPlugin.Log("remark editor for " + target.Label + " (current \""
+                + (target.Remark ?? string.Empty) + "\")");
+
+            editingRemark = true;                       // the box must not be covered by the lift
+            try
+            {
+                TrafficTarget edited = target;
+                remarkPrompt = RemarkPrompt.Open(this, target.Label, target.Remark, PointToScreen(at),
+                    ThemeColour(Colours.Identities.WindowBackground, SystemColors.Control),
+                    ThemeColour(Colours.Identities.PopupASDWindowBorderFocused, Color.Cyan),
+                    ThemeColour(Colours.Identities.InteractiveText, SystemColors.ControlText),
+                    delegate(string text) { ApplyRemark(edited, text); },
+                    delegate { editingRemark = false; remarkPrompt = null; });
+            }
+            catch (Exception ex)
+            {
+                editingRemark = false;
+                AsrPlugin.Log("could not edit the remark: " + AsrPlugin.Describe(ex));
+            }
+        }
+
+        /// <summary>Puts typed operator data on the flight and shows it on the chart at once.</summary>
+        private void ApplyRemark(TrafficTarget target, string text)
+        {
+            try
+            {
+                FDP2.FDR fdr = target.Fdr;
+                if (fdr == null)
+                {
+                    Track track = TrackOf(target);
+                    if (track != null) fdr = track.GetFDR();
+                }
+
+                if (fdr == null)
+                {
+                    AsrPlugin.Log("no flight plan for " + target.Label + ", so nowhere to put the remark");
+                    return;
+                }
+
+                fdr.LabelOpData = text ?? string.Empty;
+                TrafficStore.SetRemark(target.Key, text);
+                diagram.Invalidate();
+                AsrPlugin.Log("remark for " + target.Label + " set to \"" + (text ?? string.Empty) + "\"");
+            }
+            catch (Exception ex)
+            {
+                AsrPlugin.Log("could not set the remark: " + AsrPlugin.Describe(ex));
+            }
+        }
+
+        /// <summary>
+        /// vatSys' own way of putting one of its windows where it belongs: it takes care of activation and
+        /// of keeping it above the main window, exactly as it does for its own tool windows.
+        /// </summary>
+        internal void RaiseLikeVatSys()
+        {
+            try
+            {
+                MMI.EnsureWindowVisible(this);
+            }
+            catch (Exception ex)
+            {
+                AsrPlugin.Log("could not ensure the window is visible: " + AsrPlugin.Describe(ex));
+            }
         }
 
         // ------------------------------------------------------------------ always on top
@@ -1330,103 +1602,23 @@ namespace AerodromeRadarPlugin
         private const uint SwpFrameChanged = 0x0020;
         private static readonly IntPtr HwndTop = IntPtr.Zero;
 
-        // ------------------------------------------------------------------ the caption buttons
-
-        // vatSys' BaseForm sets up its own window style, and the WinForms MinimizeBox / MaximizeBox
-        // properties are only a request: BaseForm re-applies its own border and drops the two boxes.
-        // The native style is what actually decides, so put the bits back on the real window.
-
-        [DllImport("user32.dll")]
-        private static extern int GetWindowLong(IntPtr hWnd, int index);
-
-        [DllImport("user32.dll")]
-        private static extern int SetWindowLong(IntPtr hWnd, int index, int value);
-
-        private const int GwlStyle = -16;
-        private const int WsMinimizeBox = 0x00020000;
-        private const int WsMaximizeBox = 0x00010000;
-        private const int WsThickFrame = 0x00040000;
-        private const int WsSysMenu = 0x00080000;
-
-        /// <summary>
-        /// Keeps the window's caption buttons as intended: a minimise box and a close box, no maximise.
-        ///
-        /// Two things have to agree, which is why this runs again and again: the managed properties,
-        /// because WinForms recomputes the window style from them (vatSys' BaseForm styles the window
-        /// itself while it sets it up), and the native style bits, which are what the caption is drawn
-        /// from. It is idempotent and returns at once when both are right, so the message loop can call it.
-        /// </summary>
-        private void ApplyCaptionButtons()
-        {
-            try
-            {
-                if (!MinimizeBox) MinimizeBox = true;
-                if (MaximizeBox) MaximizeBox = false;
-
-                IntPtr handle = Handle;
-                if (handle == IntPtr.Zero) return;
-
-                int style = GetWindowLong(handle, GwlStyle);
-                int wanted = (style | WsSysMenu | WsMinimizeBox | WsThickFrame) & ~WsMaximizeBox;
-
-                if (wanted == style) return;
-
-                SetWindowLong(handle, GwlStyle, wanted);
-                SetWindowPos(handle, IntPtr.Zero, 0, 0, 0, 0,
-                    SwpNoMove | SwpNoSize | SwpNoZOrder | SwpFrameChanged);
-
-                AerodromeRadarPlugin.Log("caption buttons: style " + style.ToString("X8") + " -> "
-                    + GetWindowLong(handle, GwlStyle).ToString("X8")
-                    + ", MinimizeBox=" + MinimizeBox + ", MaximizeBox=" + MaximizeBox);
-            }
-            catch (Exception ex)
-            {
-                AerodromeRadarPlugin.Log("could not set the caption buttons: " + AerodromeRadarPlugin.Describe(ex));
-            }
-        }
-
-        protected override void OnHandleCreated(EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            ApplyCaptionButtons();
-        }
-
-        protected override void OnShown(EventArgs e)
-        {
-            base.OnShown(e);
-            ApplyCaptionButtons();
-        }
-
-        protected override void OnVisibleChanged(EventArgs e)
-        {
-            base.OnVisibleChanged(e);
-            if (Visible) ApplyCaptionButtons();
-        }
-
-        /// <summary>
-        /// The caption is drawn from the native style, so check the bits again whenever the window is
-        /// about to be painted or has just been restyled: a style change made anywhere else would
-        /// otherwise take the maximise box away again.
-        /// </summary>
-        protected override void WndProc(ref Message m)
-        {
-            base.WndProc(ref m);
-
-            if (m.Msg == WmNcPaint || m.Msg == WmStyleChanged || m.Msg == WmWindowPosChanged || m.Msg == WmActivateApp)
-                ApplyCaptionButtons();
-        }
-
-        private const int WmNcPaint = 0x0085;
-        private const int WmStyleChanged = 0x007C;
-        private const int WmWindowPosChanged = 0x0047;
-        private const int WmActivateApp = 0x001C;
-
+        private bool applyingCaptions;
+        private Timer flashTimer;
+        private int flashTick;
+        private bool flashingSeen;
+        private bool editingRemark;
+        private RemarkPrompt remarkPrompt;
         private Timer alwaysOnTopTimer;
         private bool alwaysOnTop = true;
         private DateTime savedAt;
 
         /// <summary>True when a colour has been changed but "Save settings" has not been used since.</summary>
         private bool coloursChanged;
+
+        /// <summary>Open the window after vatSys has started; settings.json holds the answer.</summary>
+        private bool startWithVatSys = true;
+
+
 
         /// <summary>Always on top: on or off. Read by the poll, so the self test can drive it.</summary>
         internal bool AlwaysOnTop
@@ -1438,6 +1630,9 @@ namespace AerodromeRadarPlugin
         private void ToggleAlwaysOnTop()
         {
             alwaysOnTop = !alwaysOnTop;
+
+
+            startWithVatSysItem.Checked = startWithVatSys;
             alwaysOnTopItem.Checked = alwaysOnTop;
 
             StartOrStopAlwaysOnTop();
@@ -1469,6 +1664,7 @@ namespace AerodromeRadarPlugin
             // Never touch the z-order while one of our menus is open: raising the window can disturb the
             // open drop-down and move the highlight under the mouse.
             if (chartMenu != null && chartMenu.Visible) return;
+            if (editingRemark) return;                  // the remark editor must not be covered
 
             try
             {
@@ -1478,7 +1674,7 @@ namespace AerodromeRadarPlugin
             }
             catch (Exception ex)
             {
-                AerodromeRadarPlugin.Log("always on top: " + AerodromeRadarPlugin.Describe(ex));
+                AsrPlugin.Log("always on top: " + AsrPlugin.Describe(ex));
             }
         }
 
@@ -1640,7 +1836,7 @@ namespace AerodromeRadarPlugin
             }
             catch (Exception ex)
             {
-                AerodromeRadarPlugin.Log("could not read the menu colour: " + AerodromeRadarPlugin.Describe(ex));
+                AsrPlugin.Log("could not read the menu colour: " + AsrPlugin.Describe(ex));
                 return menu.BackColor;
             }
         }
@@ -1655,8 +1851,6 @@ namespace AerodromeRadarPlugin
                 if (field.Host != null) field.Host.BackColor = background;
             }
 
-            if (ringsLabelHost != null) ringsLabelHost.BackColor = background;
-            if (ringsLabelSlider != null) ringsLabelSlider.BackColor = background;
         }
 
         private static Color ThemeColour(Colours.Identities identity, Color fallback)
@@ -1683,20 +1877,27 @@ namespace AerodromeRadarPlugin
         {
             try
             {
-                airports = AerodromeRadarPlugin.Airports(out dataNote);
+                airports = AsrPlugin.Airports(out dataNote);
 
                 // The colours the user has changed, if any, live in setting.json.
                 LoadColours();
 
                 ApplyDefaultSettings();
                 LoadSavedSettings();
+                UpdateTitle();
 
-                RefreshRingSlider();
-                Repaint();
+                string startWith;
+                if (AsrPlugin.LoadSettings().TryGetValue("openonstart", out startWith))
+                    startWithVatSys = startWith != "0";
+
+
+
+
+                    Repaint();
             }
             catch (Exception ex)
             {
-                AerodromeRadarPlugin.Log("LoadData failed: " + AerodromeRadarPlugin.Describe(ex));
+                AsrPlugin.Log("LoadData failed: " + AsrPlugin.Describe(ex));
             }
         }
 
@@ -1755,7 +1956,7 @@ namespace AerodromeRadarPlugin
         internal const double DefaultRingSpacingKm = 10.0;
         internal const int DefaultRingCount = 20;
         internal const int DefaultHistoryDots = 5;
-        internal const double DefaultRangeKm = 20.0;
+        internal const double DefaultRangeKm = 15.0;
 
         /// <summary>
         /// Writes every setting the menu can change, in one file. This is the only place that writes:
@@ -1785,7 +1986,7 @@ namespace AerodromeRadarPlugin
             values["vector"] = diagram.VectorMinutes.ToString("0.0", CultureInfo.InvariantCulture);
             values["dots"] = diagram.HistoryDots.ToString(CultureInfo.InvariantCulture);
             values["rotation"] = diagram.RotationDegrees.ToString("0.0", CultureInfo.InvariantCulture);
-            values["range"] = diagram.RangeNm.ToString("0.##", CultureInfo.InvariantCulture);
+
             values["labelfields"] = diagram.LabelFieldMask();
             values["distancekinds"] = diagram.DistanceKindMask.ToString(CultureInfo.InvariantCulture);
             values["runwaykinds"] = diagram.RunwayKindMask.ToString(CultureInfo.InvariantCulture);
@@ -1794,11 +1995,14 @@ namespace AerodromeRadarPlugin
             values["ground"] = diagram.ShowGround ? "1" : "0";
             values["compass"] = diagram.ShowCompass ? "1" : "0";
             values["ontop"] = alwaysOnTop ? "1" : "0";
+            values["openonstart"] = startWithVatSys ? "1" : "0";
+
+
 
             values["hideabove"] = diagram.HideAboveFt.ToString("0", CultureInfo.InvariantCulture);
             values["hidebelow"] = diagram.HideBelowFt.ToString("0", CultureInfo.InvariantCulture);
 
-            bool saved = AerodromeRadarPlugin.SaveSettings(values);
+            bool saved = AsrPlugin.SaveSettings(values);
 
             // The colours go into the same file, in their own section, so one click keeps everything.
             if (saved)
@@ -1811,19 +2015,16 @@ namespace AerodromeRadarPlugin
                 catch (Exception ex)
                 {
                     saved = false;
-                    AerodromeRadarPlugin.Log("could not write the colours: " + AerodromeRadarPlugin.Describe(ex));
+                    AsrPlugin.Log("could not write the colours: " + AsrPlugin.Describe(ex));
                 }
             }
 
             savedAt = saved ? DateTime.Now : savedAt;
 
-            AerodromeRadarPlugin.Log(saved
+            AsrPlugin.Log(saved
                 ? "settings and colours saved (" + values.Count + " entries)"
                 : "settings could not be saved");
 
-            saveSettingsItem.ToolTipText = saved
-                ? "settings and colours saved at " + savedAt.ToString("HH:mm:ss", CultureInfo.InvariantCulture)
-                : "could not write settings.json — see the log";
         }
 
         /// <summary>
@@ -1832,7 +2033,7 @@ namespace AerodromeRadarPlugin
         /// </summary>
         private void LoadSavedSettings()
         {
-            Dictionary<string, string> saved = AerodromeRadarPlugin.LoadSettings();
+            Dictionary<string, string> saved = AsrPlugin.LoadSettings();
             if (saved.Count == 0) return;
 
             double number;
@@ -1859,7 +2060,7 @@ namespace AerodromeRadarPlugin
             if (TryNumber(saved, "vector", out number)) diagram.VectorMinutes = number;
             if (TryWhole(saved, "dots", out whole)) diagram.HistoryDots = whole;
             if (TryNumber(saved, "rotation", out number)) diagram.RotationDegrees = number;
-            if (TryNumber(saved, "range", out number)) diagram.SetRange(number);
+
             if (saved.TryGetValue("labelfields", out text)) diagram.SetLabelFieldMask(text);
             if (TryWhole(saved, "distancekinds", out whole)) diagram.DistanceKindMask = whole;
             if (TryWhole(saved, "runwaykinds", out whole)) diagram.RunwayKindMask = whole;
@@ -1868,11 +2069,14 @@ namespace AerodromeRadarPlugin
             if (saved.TryGetValue("ground", out text)) diagram.ShowGround = text != "0";
             if (saved.TryGetValue("compass", out text)) diagram.ShowCompass = text != "0";
             if (saved.TryGetValue("ontop", out text)) alwaysOnTop = text != "0";
+            if (saved.TryGetValue("openonstart", out text)) startWithVatSys = text != "0";
+
+
 
             if (TryNumber(saved, "hideabove", out number)) diagram.HideAboveFt = number;
             if (TryNumber(saved, "hidebelow", out number)) diagram.HideBelowFt = number;
 
-            AerodromeRadarPlugin.Log("settings loaded (" + saved.Count + " entries)");
+            AsrPlugin.Log("settings loaded (" + saved.Count + " entries)");
         }
 
         private static bool TryNumber(Dictionary<string, string> values, string key, out double number)
@@ -1894,6 +2098,13 @@ namespace AerodromeRadarPlugin
         }
 
         /// <summary>Shows an airport by ICAO; the airport submenu lands here.</summary>
+        /// <summary>The title bar: "ASR:ZSPD" with an airport, just "ASR" without one.</summary>
+        private void UpdateTitle()
+        {
+            string code = AsrPlugin.PluginCode.ToUpperInvariant();
+            Text = diagram.Airport == null ? code : code + ":" + diagram.Airport.Icao;
+        }
+
         private void SelectAirport(string icao)
         {
             if (string.IsNullOrEmpty(icao)) return;
@@ -1910,6 +2121,7 @@ namespace AerodromeRadarPlugin
             if (chosen == null) return;
 
             diagram.SetAirport(chosen);
+            UpdateTitle();
 
             Repaint();
         }
@@ -1926,3 +2138,4 @@ namespace AerodromeRadarPlugin
         }
     }
 }
+

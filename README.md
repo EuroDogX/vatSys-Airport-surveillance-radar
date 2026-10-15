@@ -1,4 +1,4 @@
-# Aerodrome Radar
+# Airport Surveillance Radar (ASR)
 
 vatSys 插件：把所选机场的跑道画成一张雷达图 —— 跑道、中线延长线、刻度与数字、Reminder line、距离环、罗盘方位，以及带三行标牌和轨迹的机组。
 
@@ -13,28 +13,24 @@ vatSys 插件：把所选机场的跑道画成一张雷达图 —— 跑道、�
 需要已安装 vatSys（默认在 `D:\Application\vatSys\bin`，可用 `-VatSysBin` 指定）。这一步不需要 Visual Studio：编译用的是 .NET Framework 自带的 C# 5 编译器，源码也保持 C# 5 兼容。
 
 ```powershell
-# 1) 编译，产物在 .\dist\
 powershell -ExecutionPolicy Bypass -File .\build.ps1
-
-# 2) 装进 profile（默认装 'ZSHA FIR Shanghai'，找不到就装第一个 profile）
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -Profile 'ZSHA FIR Shanghai'
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -AllProfiles
-powershell -ExecutionPolicy Bypass -File .\install.ps1 -ProfilePath 'C:\...\Profiles\ZSHA FIR Shanghai' -WhatIf
 ```
 
-或者直接双击 `Deploy.cmd`（= 编译 + 装进 `ZSHA FIR Shanghai`，或第一个 profile）。
+然后把 `dist\AirportSurveillanceRadar.dll`（连同 `.pdb` 更好）复制到 `<profile>\Plugins\AirportSurveillanceRadar\`，重启 vatSys。插件目录不存在就自己新建，文件夹名用 `AirportSurveillanceRadar`。
 
-插件装到 `<profile>\Plugins\AerodromeRadar\`，只有一个 DLL：
+> 维护者本机另有一个只本地使用的 `install.ps1`（自动定位 profile、解除"下载文件"标记、从旧的 `Plugins\AirportRunways` 迁移设置），它**不随仓库发布**。
+
+插件装到 `<profile>\Plugins\AirportSurveillanceRadar\`，只有一个 DLL：
 
 | 文件 | 说明 |
 | --- | --- |
-| `AerodromeRadar.dll` | 插件本体（x86，.NET Framework 4.0） |
+| `AirportSurveillanceRadar.dll` | 插件本体（x86，.NET Framework 4.0） |
 | `settings.json` | 保存的设置和颜色（`Save settings` 写入；见下） |
-| `AerodromeRadar.log` | 运行日志，出问题时先看它 |
+| `AirportSurveillanceRadar.log` | 运行日志，出问题时先看它 |
 
-> **从旧名字升级**：以前装在 `Plugins\AirportRunways\`。直接跑 `install.ps1` 即可 —— 它会把 `settings.json` / `setting.json` / `AerodromeRadar.config` / `AirportRunways.config` 搬到新文件夹，并**删掉旧文件夹**（否则 vatSys 会把同名插件加载两次）。
+> **从旧名字升级**：以前装在 `Plugins\AirportRunways\`。直接跑 `install.ps1` 即可 —— 它会把 `settings.json` / `setting.json` / `AirportSurveillanceRadar.config` / `AerodromeRadar.config` / `AirportRunways.config` 搬到新文件夹，并**删掉旧文件夹**（否则 vatSys 会把同名插件加载两次）。
 
-装好后在 vatSys 里打开：**Tools → Aerodrome Radar**。
+装好后在 vatSys 里打开：**Windows → Airport Surveillance Radar**。
 
 ---
 
@@ -120,7 +116,7 @@ Save settings
   - `colours`：被改过的颜色。
 - **下次启动**：先套用内置默认值，再叠加 `settings.json` 里的值。没点过 `Save settings` 就永远是默认值。
 - **机场不保存**：每次启动都要自己选一个（防止误开在别的机场）。
-- 兼容旧文件：第一次启动时会读一次旧的 `setting.json`（颜色）和 `AerodromeRadar.config` / `AirportRunways.config`（设置），下次保存就统一进 `settings.json`。
+- 兼容旧文件：第一次启动时会读一次旧的 `setting.json`（颜色）和 `AirportSurveillanceRadar.config` / `AerodromeRadar.config` / `AirportRunways.config`（设置），下次保存就统一进 `settings.json`。
 
 ### 默认值
 
@@ -147,13 +143,13 @@ powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1          # 
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # 先重新编译
 ```
 
-**534 项检查**，覆盖：坐标/方位/投影与北朝上的几何、跑道中心点、延长线与刻度、Reminder line、距离环与辐条、标牌排布与重叠、按机组类型的距离/跑道开关、颜色分色、菜单结构与勾选状态、`settings.json` 读写与旧文件迁移、以及若干真实渲染的像素级检查。预览图写到 `selftest\preview\`。
+**568 项检查**，覆盖：坐标/方位/投影与北朝上的几何、跑道中心点、延长线与刻度、Reminder line、距离环与辐条、标牌排布与重叠、按机组类型的距离/跑道开关、颜色分色、菜单结构与勾选状态、`settings.json` 读写与旧文件迁移、以及若干真实渲染的像素级检查。README 用的是 `selftest\preview\preview-readme.png`（一张真实窗口截图）；自测渲染出的过程图都写到 `selftest\generated\`。
 
 ## 6. 目录结构
 
 ```
 src\                        插件源码（C# 5，无第三方依赖）
-    AerodromeRadar.cs       插件入口、窗口、右键菜单
+    AirportSurveillanceRadar.cs插件入口、窗口、右键菜单
     RunwayDiagram.cs        图表控件：几何、绘制、标牌
     RunwayData.cs           读 Airspace.xml：机场、跑道、坐标
     Traffic.cs              RadarTrack → 图表用的机组快照
@@ -162,9 +158,9 @@ src\                        插件源码（C# 5，无第三方依赖）
     ValuePrompt.cs          数值输入解析/格式化
 selftest\                   自测（独立 exe，编译进插件并调用内部类型）
 build.ps1                   编译 → dist\
-install.ps1                 安装到 profile（含旧文件夹迁移）
-Deploy.cmd / unblock.ps1    编译+安装 / 解除"下载文件"标记的便捷脚本
-preview.png                 预览图（由自测渲染）
+unblock.ps1 / Unblock.cmd   解除"下载文件"标记（MOTW）的小工具
+preview\preview-readme.png   README 里的预览图（真实窗口截图）
+generated\                   自测渲染出的过程图（不进仓库）
 ```
 
 ## 7. 已知限制

@@ -26,7 +26,7 @@ using System.IO;
 using System.Xml;
 using vatsys;
 
-namespace AerodromeRadarPlugin
+namespace Asr
 {
     /// <summary>One runway end (a threshold) as listed in Airspace.xml.</summary>
     internal sealed class RunwayEnd
@@ -182,7 +182,7 @@ namespace AerodromeRadarPlugin
 
         /// <summary>
         /// The profile's Airspace.xml. The plug-in is deployed as
-        /// &lt;profile&gt;\Plugins\AerodromeRadar\, so the profile folder is two levels up; the active
+        /// &lt;profile&gt;\Plugins\Asr\, so the profile folder is two levels up; the active
         /// dataset path from vatSys' settings is the fallback.
         /// </summary>
         internal static string FindAirspaceFile(string pluginDirectory, out string note)

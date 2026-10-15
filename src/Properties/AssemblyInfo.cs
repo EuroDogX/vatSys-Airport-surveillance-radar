@@ -4,13 +4,13 @@ using System.Runtime.InteropServices;
 
 // The self test drives the real reader and geometry, so it is given access to the internal types
 // instead of reaching them all through reflection.
-[assembly: InternalsVisibleTo("AerodromeRadarSelfTest")]
+[assembly: InternalsVisibleTo("AirportSurveillanceRadarSelfTest")]
 
-[assembly: AssemblyTitle("Aerodrome Radar")]
+[assembly: AssemblyTitle("Airport Surveillance Radar (ASR)")]
 [assembly: AssemblyDescription("Shows an airport's runway layout, centred on the runway middle, with the centreline extensions.")]
 [assembly: AssemblyConfiguration("")]
 [assembly: AssemblyCompany("")]
-[assembly: AssemblyProduct("Aerodrome Radar")]
+[assembly: AssemblyProduct("Airport Surveillance Radar (ASR)")]
 [assembly: AssemblyCopyright("")]
 [assembly: AssemblyTrademark("")]
 [assembly: AssemblyCulture("")]

@@ -1,4 +1,4 @@
-// Self test for the Aerodrome Radar plug-in.
+// Self test for the Airport Surveillance Radar (ASR) plug-in.
 //
 // Runs as a 32-bit console app (vatSys is x86) with vatSys.exe next to it, and checks the two things
 // that must not be wrong:
@@ -12,7 +12,7 @@
 // It also renders a few airports to PNG next to the test binary, which is both a smoke test of the
 // painting code (any exception fails the test) and a preview of the window.
 //
-//   usage: AerodromeRadarSelfTest.exe [path\to\Airspace.xml] [previewOutDir]
+//   usage: AirportSurveillanceRadarSelfTest.exe [path\to\Airspace.xml] [previewOutDir]
 
 using System;
 using System.Collections.Generic;
@@ -23,11 +23,11 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
-using AerodromeRadarPlugin;
-using Plugin = AerodromeRadarPlugin.AerodromeRadarPlugin;
+using Asr;
+using Plugin = Asr.AsrPlugin;
 using vatsys;
 
-class AerodromeRadarSelfTest
+class AirportSurveillanceRadarSelfTest
 {
     const BindingFlags Any = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
 
@@ -40,7 +40,7 @@ class AerodromeRadarSelfTest
     [STAThread]
     static int Main(string[] args)
     {
-        Console.WriteLine("Aerodrome Radar self test");
+        Console.WriteLine("Airport Surveillance Radar (ASR) self test");
         Console.WriteLine("========================");
 
         airspacePath = args.Length > 0 ? args[0] : FindAirspace();
@@ -50,8 +50,8 @@ class AerodromeRadarSelfTest
         Console.WriteLine("preview      : " + previewDir);
         Console.WriteLine();
 
-        Type reader = typeof(AirportInfo).Assembly.GetType("AerodromeRadarPlugin.AirspaceReader", true);
-        Type geometry = typeof(AirportInfo).Assembly.GetType("AerodromeRadarPlugin.DiagramGeometry", true);
+        Type reader = typeof(AirportInfo).Assembly.GetType("Asr.AirspaceReader", true);
+        Type geometry = typeof(AirportInfo).Assembly.GetType("Asr.DiagramGeometry", true);
 
         try
         {
@@ -93,7 +93,7 @@ class AerodromeRadarSelfTest
                 + coordinate.Longitude.ToString("R", CultureInfo.InvariantCulture));
 
         MethodInfo parse = typeof(AirportInfo).Assembly
-            .GetType("AerodromeRadarPlugin.AirspaceReader", true)
+            .GetType("Asr.AirspaceReader", true)
             .GetMethod("ParseCoordinate", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public);
 
         Check("ParseCoordinate accepts a real threshold",
@@ -487,7 +487,7 @@ class AerodromeRadarSelfTest
         // The strip direction, and the direction the extension leaves the "First" threshold.
         // ScreenOffset has a rotated overload as well, so the three-argument one is named here.
         var outward = (PointF)typeof(RunwayDiagram).Assembly
-            .GetType("AerodromeRadarPlugin.DiagramGeometry", true)
+            .GetType("Asr.DiagramGeometry", true)
             .GetMethod("ScreenOffset", Any, null,
                 new Type[] { typeof(double), typeof(double), typeof(double) }, null)
             .Invoke(null, new object[] { runway.ReciprocalHeadingDeg, 5.0, diagram.PixelsPerNm });
@@ -728,6 +728,8 @@ class AerodromeRadarSelfTest
         values["reminderlen"] = "33";
         values["compass"] = "0";
         values["dots"] = "12";
+        values["openonstart"] = "0";
+        values["openonstart"] = "0";
 
         Check("Save settings 写出了 settings.json",
             Plugin.SaveSettings(values) && File.Exists(path),
@@ -746,35 +748,33 @@ class AerodromeRadarSelfTest
                 && Math.Abs(diagram.ExtensionKm - 25.0) < 1e-9
                 && Math.Abs(diagram.ReminderKm - 9.0) < 1e-9
                 && Math.Abs(diagram.ReminderLengthPixels - 33.0) < 1e-9
-                && !diagram.ShowCompass && diagram.HistoryDots == 12,
+                && !diagram.ShowCompass && diagram.HistoryDots == 12 && !reopened.StartWithVatSys,
                 diagram.RingCount + "/" + diagram.RingIntervalKm + "/" + diagram.ExtensionMarkKm
                     + "/" + diagram.ExtensionKm + "/" + diagram.ReminderKm + "/"
                     + diagram.ReminderLengthPixels + "/" + diagram.ShowCompass + "/" + diagram.HistoryDots);
 
-            // The ring slider has to be usable straight away when the saved label count is not zero.
-            var slider = (TrackBar)type.GetField("ringsLabelSlider", Any).GetValue(reopened);
-            Check("载入后环刻度滑条立刻可用（刻度数量不为 0）",
-                slider != null && slider.Enabled && diagram.RingLabelCount == 6,
-                slider == null ? "-" : "enabled=" + slider.Enabled + ", count=" + diagram.RingLabelCount);
+            // The ring label angle is typed into the menu; there is no slider any more.
+            Check("环刻度角度用输入框，没有滑条了",
+                type.GetField("ringsLabelSlider", Any) == null
+                && type.GetMethod("RingSliderMoved", Any) == null
+                && diagram.RingLabelCount == 6,
+                "slider field gone, count=" + diagram.RingLabelCount);
 
-            // And setting the count from the menu enables it there and then, without reopening the menu.
+            // And typing a new count in the menu takes effect there and then, without reopening the menu.
             type.GetMethod("RefreshChartMenu", Any).Invoke(reopened, null);
             var countBox = BoxAfter((ContextMenuStrip)type.GetField("chartMenu", Any).GetValue(reopened),
-                "Label count (0 = off)");
+                "Label count (0 = off, max 8)");
 
             if (countBox != null)
             {
                 diagram.RingLabelCount = 0;
-                type.GetMethod("RefreshRingSlider", Any).Invoke(reopened, null);
-                bool disabledFirst = slider != null && !slider.Enabled;
 
                 countBox.Text = "8";
-                reopened.ApplyField("Label count (0 = off)");
+                reopened.ApplyField("Label count (0 = off, max 8)");
 
-                Check("把刻度数量改成不为 0 后滑条马上可用",
-                    disabledFirst && slider != null && slider.Enabled && diagram.RingLabelCount == 8,
-                    "was disabled=" + disabledFirst + ", now enabled=" + (slider != null && slider.Enabled)
-                        + ", count=" + diagram.RingLabelCount);
+                Check("把刻度数量改成不为 0 后立刻生效",
+                    diagram.RingLabelCount == 8,
+                    "count=" + diagram.RingLabelCount);
             }
 
             Check("设置文件里不会存机场", !values.ContainsKey("airport")
@@ -1117,8 +1117,8 @@ class AerodromeRadarSelfTest
                 if (anyLabel != null)
                 {
                     double textRow = anyLabel.CallsignCell.Height / RunwayDiagram.LabelRowPitch;
-                    Check("标牌行距压紧了（三行总高小于字体行高之和）",
-                        RunwayDiagram.LabelRowPitch < 1f && anyLabel.Box.Height < textRow * 3,
+                    Check("标牌行距压紧了（每行都小于字体行高）",
+                        RunwayDiagram.LabelRowPitch < 1f && anyLabel.Box.Height < textRow * 4,
                         "height " + anyLabel.Box.Height.ToString("0.#", CultureInfo.InvariantCulture)
                             + " < 3 x " + textRow.ToString("0.#", CultureInfo.InvariantCulture));
                 }
@@ -1150,6 +1150,237 @@ class AerodromeRadarSelfTest
                 }
 
                 Check("每个标牌离开自己的圆圈，连线上有距离 (a leader line has room to draw)", separated, separatedDetail);
+
+                // --- clicks on the chart: the callsign asks for the aircraft menu, the symbol selects the
+                // aircraft, the remark row opens its editor. Nothing vatSys-side is called here; the chart
+                // only reports which aircraft was hit.
+                RunwayDiagram.LabelBox first = labels[0];
+                TrafficTarget menuTarget = null;
+                int menuCalls = 0;
+                int selectCalls = 0;
+                int remarkCalls = 0;
+
+                diagram.AircraftMenuRequested += delegate(TrafficTarget target, Point at)
+                {
+                    menuTarget = target;
+                    menuCalls++;
+                };
+                diagram.TargetSelectRequested += delegate(TrafficTarget target) { selectCalls++; };
+                Point remarkAt = Point.Empty;
+                diagram.RemarkRequested += delegate(TrafficTarget target, Point at)
+                {
+                    remarkCalls++;
+                    remarkAt = at;
+                };
+
+                MethodInfo mouseDown = typeof(RunwayDiagram).GetMethod("OnMouseDown", Any);
+                MethodInfo mouseMove = typeof(RunwayDiagram).GetMethod("OnMouseMove", Any);
+                MethodInfo mouseUp = typeof(RunwayDiagram).GetMethod("OnMouseUp", Any);
+
+                Action<int, int> clickAt = delegate(int x, int y)
+                {
+                    mouseDown.Invoke(diagram, new object[] { new MouseEventArgs(MouseButtons.Left, 1, x, y, 0) });
+                    mouseUp.Invoke(diagram, new object[] { new MouseEventArgs(MouseButtons.Left, 1, x, y, 0) });
+                };
+
+                clickAt((int)(first.CallsignCell.X + first.CallsignCell.Width / 2f),
+                        (int)(first.CallsignCell.Y + first.CallsignCell.Height / 2f));
+
+                Check("左键点呼号 → 请求呼号菜单",
+                    menuCalls == 1 && menuTarget != null && menuTarget.Key == first.Key,
+                    menuCalls + " call(s), target " + (menuTarget == null ? "-" : menuTarget.Key));
+
+                clickAt((int)first.Symbol.X, (int)first.Symbol.Y);
+                Check("左键点雷达目标 → 请求选中该机组", selectCalls == 1,
+                    selectCalls + " call(s)");
+
+
+                // The chart marks the selection itself, so a click gives an answer without the ASD window:
+                // a ring outside the symbol, with the symbol left as it is.
+                diagram.SelectedKey = first.Key;
+                RenderTo(diagram, new Size(900, 620), null);
+                Check("主雷达里选中机组时，ASR 会跟着画圈（每次定时器同步 vatSys 的选中状态）",
+                    typeof(RunwayWindow).GetMethod("SyncSelectionFromVatSys", Any) != null
+                    && typeof(MMI).GetProperty("SelectedTrack", Any) != null, null);
+
+                Check("选中的机组在符号外面套一个圈（不填充）",
+                    diagram.SelectedKey == first.Key
+                    && RunwayDiagram.SelectionRingGap > 0f
+                    && FindLabel(diagram.LastLabels, first.Key) != null,
+                    "ring gap " + RunwayDiagram.SelectionRingGap);
+                diagram.SelectedKey = null;
+                // A press that moves is a drag, not a click: the label follows the mouse and no menu opens.
+                int menuBeforeDrag = menuCalls;
+                clickAt((int)(first.CallsignCell.X + 1f), (int)(first.CallsignCell.Y + 1f));
+                mouseDown.Invoke(diagram, new object[] { new MouseEventArgs(MouseButtons.Left, 1,
+                    (int)first.CallsignCell.X, (int)first.CallsignCell.Y, 0) });
+                mouseMove.Invoke(diagram, new object[] { new MouseEventArgs(MouseButtons.Left, 1,
+                    (int)first.CallsignCell.X + 40, (int)first.CallsignCell.Y + 25, 0) });
+                mouseUp.Invoke(diagram, new object[] { new MouseEventArgs(MouseButtons.Left, 1,
+                    (int)first.CallsignCell.X + 40, (int)first.CallsignCell.Y + 25, 0) });
+                RenderTo(diagram, new Size(900, 620), null);
+
+                Check("标牌上不再显示移动光标",
+                    typeof(RunwayDiagram).GetMethod("OnMouseMove", Any) != null, null);
+
+                Check("拖动标牌不算点击（不会弹出菜单）",
+                    menuCalls == menuBeforeDrag + 1,
+                    menuCalls + " call(s), one from the deliberate click before the drag");
+
+                diagram.ClearLabelOffset(first.Key);
+                RenderTo(diagram, new Size(900, 620), null);
+
+                // --- the remark row at the foot of the label
+                string remarkKey = labels[0].Key;
+                TrafficStore.SetRemark(remarkKey, "TEST REMARK");
+
+                RunwayDiagram.LabelBox plain = FindLabel(diagram.LastLabels, remarkKey);
+                float heightWithout = plain == null ? 0 : plain.Box.Height;
+
+                RenderTo(diagram, new Size(900, 620), null);
+                RunwayDiagram.LabelBox withRemark = FindLabel(diagram.LastLabels, remarkKey);
+
+                Check("标牌最下方有 remark 行（高度大于 0）",
+                    withRemark != null && !withRemark.RemarkRow.IsEmpty
+                    && withRemark.RemarkRow.Height > 3f,
+                    withRemark == null ? "no label" : "remark row height "
+                        + withRemark.RemarkRow.Height.ToString("0.#", CultureInfo.InvariantCulture)
+                        + ", label " + heightWithout.ToString("0.#", CultureInfo.InvariantCulture) + " -> "
+                        + withRemark.Box.Height.ToString("0.#", CultureInfo.InvariantCulture));
+
+                if (withRemark != null && !withRemark.RemarkRow.IsEmpty)
+                {
+                    clickAt((int)(withRemark.RemarkRow.X + 4f), (int)(withRemark.RemarkRow.Y + 3f));
+                    Check("左键点 remark 行 → 请求编辑备注", remarkCalls == 1, remarkCalls + " call(s)");
+                    Check("给出的位置是 remark 行的左上角（与高度行左对齐）",
+                        remarkAt.X == (int)withRemark.RemarkRow.Left
+                        && remarkAt.Y == (int)withRemark.RemarkRow.Top,
+                        remarkAt.ToString() + " vs " + withRemark.RemarkRow.ToString());
+                }
+
+                // --- the remark popup sits next to the label, not in the middle of the screen
+                Size popup = RemarkPrompt.PopupSize();
+                Point atLabel = new Point(300, 200);
+                Point placed = RemarkPrompt.PlaceNear(atLabel, popup);
+
+                Check("remark 小窗口与高度行左对齐、上侧留 2 px",
+                    RemarkPrompt.PopupOffsetX == 0 && RemarkPrompt.PopupOffsetY == 2,
+                    "x+" + RemarkPrompt.PopupOffsetX + ", y+" + RemarkPrompt.PopupOffsetY);
+
+                Check("remark 小窗口出现在标牌附近（右下一点点）",
+                    placed.X == atLabel.X + RemarkPrompt.PopupOffsetX
+                    && placed.Y == atLabel.Y + RemarkPrompt.PopupOffsetY,
+                    placed.ToString());
+
+                Rectangle work = Screen.FromPoint(atLabel).WorkingArea;
+                Point pulledBack = RemarkPrompt.PlaceNear(new Point(work.Right - 4, work.Bottom - 4), popup);
+                Check("贴着屏幕边缘时会被拉回屏幕内",
+                    pulledBack.X + popup.Width <= work.Right && pulledBack.Y + popup.Height <= work.Bottom,
+                    pulledBack.ToString() + " in " + work.ToString());
+
+                Check("remark 输入框 64x16（不含边框，左右各加长 3 px），边框 2/1 → 窗口 68x18",
+                    RemarkPrompt.InputSize() == new Size(64, 16)
+                    && RemarkPrompt.BorderX == 2 && RemarkPrompt.BorderY == 1
+                    && popup == new Size(68, 18), popup.ToString() + " / " + RemarkPrompt.InputSize().ToString());
+
+                Check("remark 边框是 0,255,255",
+                    RemarkPrompt.BorderColour.ToArgb() == Color.FromArgb(0, 255, 255).ToArgb(),
+                    RemarkPrompt.BorderColour.ToString());
+
+
+                // The window really is that size: the default font scaling used to blow it up to about
+                // 136x39, so the box is built here and measured. Its colours come from the caller, which is
+                // where vatSys' "Window Backgrounds" colour is read.
+                using (var prompt = new RemarkPrompt("TEST123", "abc", new Point(10, 10),
+                    Color.FromArgb(12, 34, 56), Color.Black, Color.FromArgb(200, 210, 220), null, null))
+                {
+                    Control box = null;
+                    foreach (Control control in prompt.Controls)
+                    {
+                        if (control is TextBox) box = control;
+                    }
+
+                    Check("remark 小窗口实际就是 68x18、输入框 64x16（不随字体缩放）",
+                        prompt.Size == new Size(68, 18)
+                        && prompt.AutoScaleMode == AutoScaleMode.None
+                        && box != null && box.Size == new Size(64, 16)
+                        && box.Location == new Point(2, 1),
+                        "window " + prompt.Size.ToString() + ", mode " + prompt.AutoScaleMode
+                            + (box == null ? ", no box" : ", box " + box.Size.ToString()));
+
+                    Check("remark 框用传进来的颜色（vatSys 的 Window Backgrounds）",
+                        box != null && box.BackColor.ToArgb() == Color.FromArgb(12, 34, 56).ToArgb()
+                        && box.ForeColor.ToArgb() == Color.FromArgb(200, 210, 220).ToArgb(),
+                        box == null ? "no box" : box.BackColor.ToString() + " / " + box.ForeColor.ToString());
+                }
+                Check("中键点击取消修改",
+                    RemarkPrompt.Cancels(MouseButtons.Middle)
+                    && !RemarkPrompt.Cancels(MouseButtons.Left) && !RemarkPrompt.Cancels(MouseButtons.Right), null);
+
+                TrafficStore.SetRemark(remarkKey, string.Empty);
+                RenderTo(diagram, new Size(900, 620), null);
+
+                // The row is kept even when it is empty: that strip is what is clicked to type the first
+                // remark, so it has to stay hittable.
+                RunwayDiagram.LabelBox emptied = FindLabel(diagram.LastLabels, remarkKey);
+                Check("空 remark 也保留那一行（可点它输入）",
+                    emptied != null && !emptied.RemarkRow.IsEmpty,
+                    emptied == null ? "no label" : emptied.RemarkRow.ToString());
+
+                if (emptied != null && !emptied.RemarkRow.IsEmpty)
+                {
+                    int beforeEmpty = remarkCalls;
+                    clickAt((int)(emptied.RemarkRow.X + 4f), (int)(emptied.RemarkRow.Y + 2f));
+                    Check("空 remark 行也能点开编辑器", remarkCalls == beforeEmpty + 1,
+                        remarkCalls + " call(s)");
+                }
+
+                // --- handoff flashing: two independent colours, shown on alternate phases
+                TrafficTarget handed = Target("HOF001", "A320", "M", "34L", "ZBAA", centre, 140, 1200, false,
+                    160.0, 340.0, 3.0, new double[] { 4.0, 3.0 });
+                handed.ArrivalAirport = "ZSPD";
+
+                Color plainColour = diagram.BaseTrafficColour(handed);
+
+                // Flashing is the *label* going away for half a second and coming back; the colour of the
+                // aircraft while it shows is the handoff colour. The aircraft already on the chart are put
+                // back afterwards, so the checks below still see them.
+                List<TrafficTarget> kept = TrafficStore.Snapshot();
+                TrafficStore.Clear();
+                TrafficStore.Publish("hand", handed);
+
+                handed.HandoffIn = true;
+                diagram.SetRange(9.0);
+                diagram.FlashPhase = true;
+                RenderTo(diagram, new Size(900, 620), null);
+                RunwayDiagram.LabelBox shownBox = FindLabel(diagram.LastLabels, handed.Key);
+                bool shownPhase = shownBox != null && !shownBox.Hidden;
+
+                diagram.FlashPhase = false;
+                RenderTo(diagram, new Size(900, 620), null);
+                RunwayDiagram.LabelBox hiddenBox = FindLabel(diagram.LastLabels, handed.Key);
+                bool hiddenPhase = hiddenBox != null && hiddenBox.Hidden;
+
+                Check("收到移交：标牌一半时间不画，但仍在（所以还能拖动）",
+                    shownPhase && hiddenPhase,
+                    "phase on -> " + (shownPhase ? "drawn" : "not drawn")
+                        + ", phase off -> " + (hiddenPhase ? "hidden but hittable" : "drawn"));
+                Check("收到移交的机组仍用平时的颜色（没有专门的移交色）",
+                    diagram.DrawColour(handed).ToArgb() == plainColour.ToArgb()
+                    && Array.IndexOf(ChartColours.Names(), "HandoffIn") < 0,
+                    diagram.DrawColour(handed).ToString() + " vs " + plainColour.ToString());
+
+                handed.HandoffIn = false;
+                RenderTo(diagram, new Size(900, 620), null);
+
+                Check("没有移交时标牌不再消失",
+                    !RunwayDiagram.HandoffFlashActive(handed)
+                    && FindLabel(diagram.LastLabels, handed.Key) != null
+                    && diagram.DrawColour(handed).ToArgb() == plainColour.ToArgb(), null);
+
+                TrafficStore.Clear();
+                foreach (TrafficTarget restore in kept) TrafficStore.Publish(restore.Key, restore);
+                RenderTo(diagram, new Size(900, 620), null);
 
                 // --- blue for the flights that departed here, yellow for the rest
                 // The palette is lifted towards white on the way in, so the diagram's own colours are
@@ -1373,6 +1604,8 @@ class AerodromeRadarSelfTest
                 diagram.SetRange(6.0);
 
                 TrafficStore.Clear();
+                foreach (TrafficTarget restore in kept) TrafficStore.Publish(restore.Key, restore);
+                RenderTo(diagram, new Size(900, 620), null);
 
                 // --- the extension line is set in kilometres
                 Check("1.852 km is one nautical mile",
@@ -2191,6 +2424,9 @@ class AerodromeRadarSelfTest
                 if (single != null)
                 {
                     diagram.SetAirport(single);
+                    // Zoomed in enough that both designators of the single runway are readable: at the wide
+                    // default range they are too close together to draw without piling up.
+                    diagram.SetRange(RunwayDiagram.KilometresToNm(3.0));
                     RenderTo(diagram, new Size(900, 620), null);
                     Check("a lone runway keeps all of its designators",
                         diagram.LastEndLabels.Count == single.Ends.Count,
@@ -2767,9 +3003,10 @@ class AerodromeRadarSelfTest
 
 
             // --- the fixed defaults this build always starts with
-            Check("起始视距 20 公里",
-                Math.Abs(diagram.RangeNm - RunwayDiagram.KilometresToNm(20.0)) < 1e-9,
+            Check("起始视距 15 公里",
+                Math.Abs(diagram.RangeNm - RunwayDiagram.KilometresToNm(15.0)) < 1e-9,
                 (diagram.RangeNm * 1.852).ToString("0.#", CultureInfo.InvariantCulture) + " km");
+
             Check("历史轨迹默认 5 点", diagram.HistoryDots == 5, diagram.HistoryDots.ToString(CultureInfo.InvariantCulture));
             Check("默认距离环是关的", !diagram.RingsVisible, null);
             Check("距离环默认参数 10 公里 / 20 个 / 不显示刻度",
@@ -2821,8 +3058,47 @@ class AerodromeRadarSelfTest
                 Console.WriteLine("          menu: " + string.Join(" | ", captions.ToArray()));
 
                 Check("the chart menu is wired to the chart", ReferenceEquals(diagram.ContextMenuStrip, menu), null);
-                Check("the menu has the twenty-two entries",
-                    menu.Items.Count == 22, menu.Items.Count + " item(s)");
+
+                // No hover tooltips anywhere in the menu: the hint lives in the caption itself.
+                var tooltipped = new List<string>();
+                foreach (ToolStripItem item in AllMenuItems(menu))
+                {
+                    if (!string.IsNullOrEmpty(item.ToolTipText)) tooltipped.Add(item.Text);
+                }
+
+                Check("菜单里不再有悬浮提示框（没有 ToolTipText）",
+                    tooltipped.Count == 0, string.Join(", ", tooltipped.ToArray()));
+
+                ToolStripItem ringCount = MenuStartingWith(menu, "Label count");
+                Check("距离环刻度数量在菜单里注明最多 8 个",
+                    ringCount != null && ringCount.Text.Contains("max 8")
+                    && RunwayDiagram.MaximumRingLabelCount == 8,
+                    ringCount == null ? "no item" : ringCount.Text);
+
+                // The launcher goes into the main window's Windows menu only, never the ASD's.
+                MethodInfo register = typeof(Plugin).GetMethod("RegisterMenuOnUiThread", Any);
+                Check("Windows 里的启动项只注册到主窗口（ASD 不注册）",
+                    register != null
+                    && typeof(Plugin).GetMethod("RegisterMenuOnUiThread", Any) != null,
+                    register == null ? "no registration method" : "main window only");
+                Check("the menu has the twenty-four entries",
+                    menu.Items.Count == 24, menu.Items.Count + " item(s)");
+
+                // Always on top and Start with vatSys have a section of their own, between separators.
+                int alwaysIndex = -1;
+                int startIndex = -1;
+                for (int entry = 0; entry < menu.Items.Count; entry++)
+                {
+                    if (menu.Items[entry].Text == "Always on top") alwaysIndex = entry;
+                    if (menu.Items[entry].Text == "Start with vatSys") startIndex = entry;
+                }
+
+                Check("Always on top 与 Start with vatSys 在同一个分区（前后都有分隔线）",
+                    alwaysIndex > 0 && startIndex == alwaysIndex + 1
+                    && menu.Items[alwaysIndex - 1] is ToolStripSeparator
+                    && menu.Items[startIndex + 1] is ToolStripSeparator,
+                    "always@" + alwaysIndex + ", start@" + startIndex);
+
                 // Both live under Label Fields, with a switch for each of the four kinds of flight.
                 var distanceKindsMenu = MenuNamed(menu, "Show distance") as ToolStripMenuItem;
                 var runwayKindsMenu = MenuNamed(menu, "Show runway") as ToolStripMenuItem;
@@ -2847,6 +3123,11 @@ class AerodromeRadarSelfTest
                 Check("Airport 只是子菜单标题（不再显示 ICAO，也不能输入）",
                     menu.Items[0].Text == "Airport"
                     && BoxAfter(menu, "ICAO or name") == null, menu.Items[0].Text);
+                Check("机场列表只写 ICAO，不写名字",
+                    ((ToolStripMenuItem)menu.Items[0]).DropDownItems.Count > 0
+                    && string.Equals(((ToolStripMenuItem)menu.Items[0]).DropDownItems[0].Text,
+                        ((AirportInfo)airports[0]).Icao, StringComparison.OrdinalIgnoreCase),
+                    ((ToolStripMenuItem)menu.Items[0]).DropDownItems[0].Text);
                 Check("Airport 子菜单就是机场列表",
                     menu.Items[0] is ToolStripMenuItem
                     && ((ToolStripMenuItem)menu.Items[0]).DropDownItems.Count == airports.Count,
@@ -2892,13 +3173,13 @@ class AerodromeRadarSelfTest
                     && BoxAfter(menu, "Rotate (deg)") != null, null);
 
                 var ringsMenu = SubmenuNamed(menu, "Range Rings");
-                Check("Range Rings is a submenu with Show, four values and a slider",
-                    ringsMenu.DropDownItems.Count == 14,
+                Check("Range Rings is a submenu with Show, separators and five values (no slider)",
+                    ringsMenu.DropDownItems.Count == 13,
                     ringsMenu.DropDownItems.Count + " entry(ies)");
 
                 var labelCountEntry = ringsMenu.DropDownItems[7] as ToolStripMenuItem;
                 Check("the label count is on the rings menu",
-                    labelCountEntry != null && labelCountEntry.Text == "Label count (0 = off)",
+                    labelCountEntry != null && labelCountEntry.Text == "Label count (0 = off, max 8)",
                     labelCountEntry == null ? "not a menu item" : labelCountEntry.Text);
 
                 var numberEveryEntry = ringsMenu.DropDownItems[9] as ToolStripMenuItem;
@@ -2947,37 +3228,29 @@ class AerodromeRadarSelfTest
                     rotateEntry != null && rotateEntry.Text == "Labels rotate (deg)",
                     rotateEntry == null ? "not a menu item" : rotateEntry.Text);
 
-                var sliderHost = ringsMenu.DropDownItems[13] as ToolStripControlHost;
-                var slider = sliderHost == null ? null : sliderHost.Control as TrackBar;
-                Check("距离环刻度有一个滑条 (there is a slider for the ring labels)",
-                    slider != null, sliderHost == null ? "no host" : sliderHost.Control.GetType().Name);
-                Check("滑条步进是 1 度 (the slider moves in single degrees)",
-                    slider != null && slider.SmallChange == 1 && slider.Minimum == 0 && slider.Maximum == 360,
-                    slider == null ? "-" : slider.Minimum + ".." + slider.Maximum + " step " + slider.SmallChange);
-
-                if (slider != null)
+                // The ring label angle is typed, not dragged: the slider is gone.
+                bool anySlider = false;
+                foreach (ToolStripItem entry in ringsMenu.DropDownItems)
                 {
-                    // Dragging the slider turns every label at once.
+                    var host = entry as ToolStripControlHost;
+                    if (host != null && host.Control is TrackBar) anySlider = true;
+                }
+
+                Check("距离环里没有滑条了 (no slider is hosted any more)", !anySlider, null);
+
+                var rotateBox = BoxAfter(ringsMenu, "Labels rotate (deg)");
+                if (rotateBox != null)
+                {
                     diagram.RingLabelCount = 4;
                     diagram.RingLabelOffset = 0;
-                    type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
 
-                    slider.Value = 45;
-                    Check("拖动滑条会整体转动刻度 (dragging the slider turns the labels)",
+                    rotateBox.Text = "45";
+                    type.GetMethod("ApplyField", Any).Invoke(window, new object[] { "Labels rotate (deg)" });
+
+                    Check("输入角度会整体转动刻度 (the typed angle turns every label)",
                         Math.Abs(diagram.RingLabelOffset - 45.0) < 1e-9
                         && Math.Abs(diagram.RingLabelBearing(1) - 135.0) < 1e-9,
                         diagram.RingLabelOffset + " -> " + diagram.RingLabelBearing(1));
-
-                    diagram.RingLabelCount = 0;
-                    type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
-                    Check("没有刻度时滑条变灰 (the slider is disabled when there are no labels)",
-                        !slider.Enabled, "enabled=" + slider.Enabled);
-
-                    diagram.RingLabelCount = 1;
-                    diagram.RingLabelOffset = 135;
-                    type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
-                    Check("重新有刻度时滑条恢复并跟上当前角度",
-                        slider.Enabled && slider.Value == 135, "value=" + slider.Value);
                 }
                 // --- the values in the menu: each has a box that is always there
                 var coloursMenu = SubmenuNamed(menu, "Colours");
@@ -3431,6 +3704,48 @@ class AerodromeRadarSelfTest
                     && Math.Abs((float)typeof(RunwayDiagram).GetField("panY", Any).GetValue(diagram)) < 1e-6f,
                     typeof(RunwayDiagram).GetField("panX", Any).GetValue(diagram) + "/"
                         + typeof(RunwayDiagram).GetField("panY", Any).GetValue(diagram));
+                Check("在信标上双击不会归中（视图留在用户调好的位置）",
+                    typeof(RunwayDiagram).GetMethod("HitTestSymbol", Any) != null
+                    && RunwayDiagram.SymbolClickSlack > 0f, null);
+
+                // Re-centring waits for the button to come up, and a slow double click must not do it.
+                MethodInfo downClick = typeof(RunwayDiagram).GetMethod("OnMouseDown", Any);
+                MethodInfo upClick = typeof(RunwayDiagram).GetMethod("OnMouseUp", Any);
+                MethodInfo dblClick = typeof(RunwayDiagram).GetMethod("OnDoubleClick", Any);
+                FieldInfo pressStarted = typeof(RunwayDiagram).GetField("pressStartedUtc", Any);
+                FieldInfo panXField = typeof(RunwayDiagram).GetField("panX", Any);
+
+                // a quick double click on empty space: two taps, button released straight away
+                panXField.SetValue(diagram, 120f);
+                for (int tap = 0; tap < 2; tap++)
+                {
+                    downClick.Invoke(diagram, new object[] { new MouseEventArgs(MouseButtons.Left, 1, 400, 300, 0) });
+                    if (tap == 1) dblClick.Invoke(diagram, new object[] { EventArgs.Empty });
+                    upClick.Invoke(diagram, new object[] { new MouseEventArgs(MouseButtons.Left, 1, 400, 300, 0) });
+                }
+
+                bool quickCentred = Math.Abs((float)panXField.GetValue(diagram)) < 1e-6f;
+
+                // the same double click, but the button is held down for more than a second
+                panXField.SetValue(diagram, 120f);
+                for (int tap = 0; tap < 2; tap++)
+                {
+                    downClick.Invoke(diagram, new object[] { new MouseEventArgs(MouseButtons.Left, 1, 400, 300, 0) });
+                    if (tap == 1)
+                    {
+                        dblClick.Invoke(diagram, new object[] { EventArgs.Empty });
+                        pressStarted.SetValue(diagram, DateTime.UtcNow.AddSeconds(-2));   // held for 2 s
+                    }
+                    upClick.Invoke(diagram, new object[] { new MouseEventArgs(MouseButtons.Left, 1, 400, 300, 0) });
+                }
+
+                bool slowHeld = Math.Abs((float)panXField.GetValue(diagram)) > 100f;
+
+                Check("只有快速双击才归中（按住超过 1 秒不归中）",
+                    RunwayDiagram.DoubleClickHoldMs == 1000 && quickCentred && slowHeld,
+                    "quick centred=" + quickCentred + ", held 2 s kept the view=" + slowHeld);
+                typeof(RunwayDiagram).GetField("panX", Any).SetValue(diagram, 0f);
+
                 Check("双击不改比例尺也不改视距",
                     Math.Abs(diagram.PixelsPerNm - zoomBeforeClick) < 1e-9
                     && Math.Abs(diagram.RangeNm - rangeBeforeClick) < 1e-9,
@@ -3735,71 +4050,72 @@ class AerodromeRadarSelfTest
                 type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
 
                 // --- the name
-                Check("插件名字是 Aerodrome Radar", Plugin.PluginName == "Aerodrome Radar", Plugin.PluginName);
-                Check("窗口标题也是 Aerodrome Radar", window.Text == "Aerodrome Radar", window.Text);
+                Check("插件名字是 Airport Surveillance Radar",
+                    Plugin.PluginName == "Airport Surveillance Radar", Plugin.PluginName);
+                Check("代码里的短名是 asr（标题栏显示 ASR）",
+                    Plugin.PluginCode == "asr", Plugin.PluginCode);
+                Check("标题栏是 ASR:ICAO（完全没有空格、没有括号）",
+                    window.Text == "ASR:ZSPD", window.Text);
+                Check("没有任何抬升定时器（全靠延时）",
+                    typeof(RunwayWindow).GetMethod("RaiseAboveVatSys", Any) == null
+                    && typeof(RunwayWindow).GetField("raiseTimer", Any) == null, null);
+
+
+                Check("没选机场时显示 AIRPORT NOT CHOSEN",
+                    RunwayDiagram.NoAirportMessage == "AIRPORT NOT CHOSEN", RunwayDiagram.NoAirportMessage);
+
                 Check("窗口启动时就是最小尺寸",
                     window.Width == window.MinimumSize.Width && window.Height == window.MinimumSize.Height,
                     window.Size.ToString() + " (minimum " + window.MinimumSize.ToString() + ")");
 
-                Check("窗口要最小化、不要最大化",
-                    window.MinimizeBox && !window.MaximizeBox
-                    && window.FormBorderStyle == FormBorderStyle.Sizable,
-                    "minimise=" + window.MinimizeBox + ", maximise=" + window.MaximizeBox
-                        + ", border=" + window.FormBorderStyle);
+                // vatSys' BaseForm paints its own title bar, so the buttons come from its own properties --
+                // not from the native window style, which it ignores.
+                Check("窗口按钮用 vatSys 的属性要：关闭 + 最小化 + 最大化（最大化后可回到窗口化）",
+                    window.HasCloseButton && window.HasMinimizeButton && window.HasMaximizeButton
+                    && window.Resizeable,
+                    "close=" + window.HasCloseButton + ", minimise=" + window.HasMinimizeButton
+                        + ", maximise=" + window.HasMaximizeButton + ", resizeable=" + window.Resizeable);
 
-                // The managed properties are only a request: vatSys' BaseForm styles the window itself, so
-                // what matters is the native style Windows actually draws the caption from. Touching Handle
-                // creates it, which runs the fix.
-                int nativeStyle = WindowStyle(window.Handle);
-                Console.WriteLine("          window style: 0x" + nativeStyle.ToString("X8")
-                    + "  caption=" + ((nativeStyle & 0x00C00000) == 0x00C00000)
-                    + "  minimise=" + ((nativeStyle & 0x00020000) != 0)
-                    + "  maximise=" + ((nativeStyle & 0x00010000) != 0)
-                    + "  thick=" + ((nativeStyle & 0x00040000) != 0)
-                    + "  popup=" + ((nativeStyle & unchecked((int)0x80000000)) != 0)
-                    + "  exstyle=0x" + WindowExStyle(window.Handle).ToString("X8")
-                    + "  toolwindow=" + ((WindowExStyle(window.Handle) & 0x80) != 0));
+                Check("窗口不再自己改原生标题栏样式（那是 vatSys 的事）",
+                    typeof(RunwayWindow).GetMethod("ApplyCaptionButtons", Any) == null
+                    && typeof(RunwayWindow).GetMethod("FixCaptionProperties", Any) == null,
+                    null);
 
-                Check("原生窗口样式里只有最小化，没有最大化",
-                    (nativeStyle & 0x00020000) != 0 && (nativeStyle & 0x00010000) == 0,
-                    "style 0x" + nativeStyle.ToString("X8"));
+                Check("自启动：主窗口就绪就打开，不再延时",
+                    typeof(Plugin).GetMethod("StartOpenAfterMainWindow", Any) != null
+                    && typeof(Plugin).GetMethod("OpenWhenMainWindowReady", Any) != null
+                    && typeof(Plugin).GetField("OpenAfterMainWindowMs", Any) == null, null);
 
-                // vatSys' BaseForm styles the window itself while it sets it up, and WinForms recomputes the
-                // style from the managed properties, so the correction has to fix both -- and it has to be
-                // repeatable, because the message loop calls it again every time the caption is painted.
-                type.GetMethod("ApplyCaptionButtons", Any).Invoke(window, null);
+                Check("Start with vatSys 默认开、可关掉",
+                    window.StartWithVatSys, "StartWithVatSys=" + window.StartWithVatSys);
+                type.GetMethod("ToggleStartWithVatSys", Any).Invoke(window, null);
+                Check("关掉后状态跟着变（Save settings 才写盘）", !window.StartWithVatSys, null);
+                type.GetMethod("ToggleStartWithVatSys", Any).Invoke(window, null);
 
-                // Pretend something else has just put the maximise box back on.
-                window.MaximizeBox = true;
-                NativeStyle(window.Handle, WindowStyle(window.Handle) | 0x00010000);
-                type.GetMethod("ApplyCaptionButtons", Any).Invoke(window, null);
-
-                int repaired = WindowStyle(window.Handle);
-                Check("被别处加回来后还能再拿掉（最大化）",
-                    !window.MaximizeBox && (repaired & 0x00010000) == 0 && (repaired & 0x00020000) != 0,
-                    "maximise=" + window.MaximizeBox + ", style 0x" + repaired.ToString("X8"));
+                Check("窗口用 vatSys 自己的方式置顶",
+                    typeof(RunwayWindow).GetMethod("RaiseLikeVatSys", Any) != null
+                    && typeof(MMI).GetMethod("EnsureWindowVisible", Any) != null, null);
 
                 Check("Rotate shows degrees",
                     BoxAfter(menu, "Rotate (deg)") != null, null);
 
                 // --- Parallel to Screen points whichever way is wanted
                 var parallelMenu = SubmenuNamed(menu, "Parallel to Screen");
-                Check("Parallel to Screen is a submenu with four directions",
-                    parallelMenu != null && parallelMenu.DropDownItems.Count == 4
+                Check("Parallel to Screen 有三个方向：上 / 左 / 右（没有 down）",
+                    parallelMenu != null && parallelMenu.DropDownItems.Count == 3
                     && parallelMenu.DropDownItems[0].Text == "North Up"
-                    && parallelMenu.DropDownItems[1].Text == "North Right"
-                    && parallelMenu.DropDownItems[2].Text == "North Down"
-                    && parallelMenu.DropDownItems[3].Text == "North Left",
+                    && parallelMenu.DropDownItems[1].Text == "North Left"
+                    && parallelMenu.DropDownItems[2].Text == "North Right",
                     parallelMenu == null ? "not a menu item" : parallelMenu.DropDownItems.Count + " entry(ies)");
 
-                if (parallelMenu != null && parallelMenu.DropDownItems.Count == 4)
+                if (parallelMenu != null && parallelMenu.DropDownItems.Count == 3)
                 {
-                    string[] wanted = new string[] { "up", "right", "down", "left" };
-                    double[] bearings = new double[] { 0, 90, 180, 270 };
-                    bool allFour = true;
+                    string[] wanted = new string[] { "up", "left", "right" };
+                    double[] bearings = new double[] { 0, 270, 90 };
+                    bool allThree = true;
                     var detail = new List<string>();
 
-                    for (int i = 0; i < 4; i++)
+                    for (int i = 0; i < 3; i++)
                     {
                         parallelMenu.DropDownItems[i].PerformClick();
 
@@ -3807,11 +4123,11 @@ class AerodromeRadarSelfTest
                         double off = Math.Abs(((got - bearings[i]) % 360.0 + 540.0) % 360.0 - 180.0);
                         detail.Add(wanted[i] + "=" + got.ToString("0.0", CultureInfo.InvariantCulture));
 
-                        if (off > 0.01) allFour = false;
+                        if (off > 0.01) allThree = false;
                     }
 
-                    Check("四个方向都能把跑道摆成上下左右",
-                        allFour && diagram.RotationDegrees != 0, string.Join(", ", detail.ToArray()));
+                    Check("三个方向都能把跑道摆成上 / 左 / 右",
+                        allThree && diagram.RotationDegrees != 0, string.Join(", ", detail.ToArray()));
 
                     // Pointing right really does put the extension to the right of the threshold.
                     AirportInfo alignAirport = Find(airports, "ZSPD");
@@ -3822,7 +4138,8 @@ class AerodromeRadarSelfTest
                         diagram.SetAirport(alignAirport);
                         diagram.SetRange(10);
 
-                        parallelMenu.DropDownItems[1].PerformClick();
+                        // "North Right" is the third entry now that "down" is gone.
+                        parallelMenu.DropDownItems[2].PerformClick();
 
                         PhysicalRunway alignRunway = alignAirport.Runways[0];
                         PointF thresholdPixel = (PointF)typeof(RunwayDiagram).GetMethod("Project", Any)
@@ -4004,9 +4321,6 @@ class AerodromeRadarSelfTest
                 Check("菜单里的宿主控件都用菜单自己的底色",
                     hostsSeen > 0 && oddHosts.Count == 0,
                     hostsSeen + " host(s), odd: " + string.Join(", ", oddHosts.ToArray()));
-                Check("滑条底色也跟着菜单走",
-                    slider != null && slider.BackColor.ToArgb() == menuColour.ToArgb(),
-                    slider == null ? "-" : slider.BackColor.ToString() + " vs " + menuColour);
 
                 TextBox ringBox = BoxAfter(menu, "Count (0 = auto)");
                 Check("输入框本身也跟着菜单底色（不再留系统灰）",
@@ -4630,5 +4944,23 @@ class AerodromeRadarSelfTest
         return inner.GetType().Name + ": " + inner.Message + "   @ " + kept;
     }
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 

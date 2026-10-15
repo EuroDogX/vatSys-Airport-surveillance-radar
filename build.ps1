@@ -1,7 +1,7 @@
 <#
-    Builds AerodromeRadar.dll (and .pdb) without Visual Studio.
+    Builds AirportSurveillanceRadar.dll (and .pdb) without Visual Studio.
 
-    It compiles AerodromeRadar.cs against the assemblies that ship with the local vatSys installation.
+    It compiles AirportSurveillanceRadar.cs against the assemblies that ship with the local vatSys installation.
     The compiler is the C# 5 compiler that is part of the .NET Framework (no download needed); a
     Roslyn csc.exe (e.g. <repo>\.build\roslyn\...\csc.exe) is preferred when present, and the
     sources are kept C# 5 compatible so either one works.
@@ -12,7 +12,7 @@
         powershell -ExecutionPolicy Bypass -File .\build.ps1 -CscPath 'C:\path\to\csc.exe' -OutDir 'C:\out'
 
     Output (default OutDir: .\dist, ready to be copied into a vatSys profile's Plugins folder):
-        AerodromeRadar.dll, AerodromeRadar.pdb, install.ps1, unblock.ps1, Deploy.cmd, Unblock.cmd, README.md
+        AirportSurveillanceRadar.dll, AirportSurveillanceRadar.pdb, install.ps1, unblock.ps1, Deploy.cmd, Unblock.cmd, README.md
 #>
 [CmdletBinding()]
 param(
@@ -98,7 +98,7 @@ foreach ($reference in $references) {
     if (-not (Test-Path $reference)) { throw "Missing reference: $reference" }
 }
 
-$output = Join-Path $OutDir 'AerodromeRadar.dll'
+$output = Join-Path $OutDir 'AirportSurveillanceRadar.dll'
 $arguments = @(
     '/nologo',
     '/target:library',
@@ -122,12 +122,11 @@ if ($DebugBuild) {
 
 $arguments += ($references | ForEach-Object { "/reference:$_" })
 
-# Every source in src\ (the self test lives in selftest\ and is built separately by run-selftest.ps1).
-$sourceDir = Join-Path $root 'src'
-$sources = Get-ChildItem -LiteralPath $sourceDir -Filter '*.cs' -File | Sort-Object Name | Select-Object -ExpandProperty FullName
-if (-not $sources) { throw "no .cs sources in $sourceDir" }
+# Every source in the plug-in folder (the self test lives in a sub-folder and is built separately).
+$sources = Get-ChildItem -LiteralPath (Join-Path $root 'src') -Filter '*.cs' -File | Sort-Object Name | Select-Object -ExpandProperty FullName
+if (-not $sources) { throw "no .cs sources in $root\src" }
 $arguments += $sources
-$arguments += (Join-Path $sourceDir 'Properties\AssemblyInfo.cs')
+$arguments += (Join-Path $root 'src\Properties\AssemblyInfo.cs')
 
 Write-Host "sources  : $(($sources | ForEach-Object { Split-Path $_ -Leaf }) -join ', ')"
 Write-Host "csc      : $csc"
@@ -141,7 +140,7 @@ if ($exitCode -ne 0) { throw "Compilation failed with exit code $exitCode" }
 
 # Ship the maintenance scripts with the binaries so they are available wherever the folder is copied.
 # The README and its picture stay in the repository: the README points at selftest\preview\, which a
-# dist\ copy does not have, so shipping it there would only show a broken image.
+# dist\ copy or a profile folder does not have, so shipping it there would only show a broken image.
 foreach ($extra in 'unblock.ps1', 'Unblock.cmd') {
     $source = Join-Path $root $extra
     if (Test-Path $source) { Copy-Item $source $OutDir -Force }

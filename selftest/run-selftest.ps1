@@ -1,13 +1,13 @@
 <#
-    Builds and runs AerodromeRadarSelfTest.exe.
+    Builds and runs AirportSurveillanceRadarSelfTest.exe.
 
     The test loads vatSys.exe the way the plug-in does inside vatSys (32-bit process, vatSys.exe next
     to the test binary) and checks the reflection recipe against the installed vatSys build, including
     a live ASDControlDX round trip. It does not start vatSys.
 
     Layout it needs:
-        selftest\            AerodromeRadarSelfTest.cs
-        dist\                AerodromeRadar.dll        (built by ..\build.ps1)
+        selftest\            AirportSurveillanceRadarSelfTest.cs
+        dist\                AirportSurveillanceRadar.dll        (built by ..\build.ps1)
 
     Usage:
         powershell -ExecutionPolicy Bypass -File .\run-selftest.ps1
@@ -30,7 +30,7 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent $here
 $bin = Join-Path $here 'bin'
 
-# The test compiles against dist\AerodromeRadar.dll, so a stale build would be tested. -Rebuild runs
+# The test compiles against dist\AirportSurveillanceRadar.dll, so a stale build would be tested. -Rebuild runs
 # ..\build.ps1 first; without it, the current dist\ is used as-is.
 if ($Rebuild) {
     Write-Host "rebuilding the plug-in ..."
@@ -60,10 +60,10 @@ if ($csc -match '(\\Microsoft\.NET\\Framework(?:64)?\\v4\.0\.30319)\\csc\.exe$')
 
 New-Item -ItemType Directory -Force -Path $bin | Out-Null
 
-$pluginDll = Join-Path $root 'dist\AerodromeRadar.dll'
-if (-not (Test-Path $pluginDll)) { throw "AerodromeRadar.dll not built yet. Run ..\build.ps1 first." }
+$pluginDll = Join-Path $root 'dist\AirportSurveillanceRadar.dll'
+if (-not (Test-Path $pluginDll)) { throw "AirportSurveillanceRadar.dll not built yet. Run ..\build.ps1 first." }
 
-Copy-Item $pluginDll (Join-Path $bin 'AerodromeRadar.dll') -Force
+Copy-Item $pluginDll (Join-Path $bin 'AirportSurveillanceRadar.dll') -Force
 Copy-Item (Join-Path $VatSysBin 'vatSys.exe') (Join-Path $bin 'vatSys.exe') -Force
 foreach ($extra in 'vatSys.exe.config', 'vatSys.xml') {
     $source = Join-Path $VatSysBin $extra
@@ -94,25 +94,25 @@ $references = @(
     (Join-Path $framework 'System.Windows.Forms.dll'),
     (Join-Path $framework 'System.ComponentModel.Composition.dll'),
     (Join-Path $VatSysBin 'vatSys.exe'),
-    (Join-Path $bin 'AerodromeRadar.dll')
+    (Join-Path $bin 'AirportSurveillanceRadar.dll')
 )
 
 foreach ($reference in $references) {
     if (-not (Test-Path $reference)) { throw "Missing reference: $reference" }
 }
 
-$exe = Join-Path $bin 'AerodromeRadarSelfTest.exe'
+$exe = Join-Path $bin 'AirportSurveillanceRadarSelfTest.exe'
 $arguments = @(
     '/nologo',
     '/target:exe',
     '/langversion:5',
     '/platform:x86',
-    '/main:AerodromeRadarSelfTest',
+    '/main:AirportSurveillanceRadarSelfTest',
     '/debug:pdbonly',
     "/out:$exe"
 )
 $arguments += ($references | ForEach-Object { "/reference:$_" })
-$arguments += (Join-Path $here 'AerodromeRadarSelfTest.cs')
+$arguments += (Join-Path $here 'AirportSurveillanceRadarSelfTest.cs')
 
 Write-Host "csc    : $csc"
 Write-Host "plugin : $pluginDll"
@@ -144,14 +144,14 @@ foreach ($file in (Get-ChildItem -LiteralPath $RunDir -Recurse -File)) {
     if ($streams | Where-Object { $_.Stream -eq 'Zone.Identifier' }) { Unblock-File -LiteralPath $file.FullName }
 }
 
-$testExe = Join-Path $runBin 'AerodromeRadarSelfTest.exe'
+$testExe = Join-Path $runBin 'AirportSurveillanceRadarSelfTest.exe'
 
 # The profile that has airports in it (the test can find one itself, but naming it makes the run
 # reproducible); the preview PNGs go next to the plug-in so they are easy to look at.
 $airspace = Get-ChildItem -Path (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'vatSys Files\Profiles') `
     -Recurse -Filter 'Airspace.xml' -ErrorAction SilentlyContinue |
     Where-Object { $_.FullName -match 'ZSHA' } | Select-Object -First 1
-$previewDir = Join-Path $here 'preview'
+$previewDir = Join-Path $here 'generated'
 New-Item -ItemType Directory -Force -Path $previewDir | Out-Null
 
 Write-Host "running : $testExe"
