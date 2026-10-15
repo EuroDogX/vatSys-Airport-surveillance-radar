@@ -2812,7 +2812,6 @@ namespace Asr
             double[] bearings = new double[] { 0, 90, 180, 270 };
 
             using (var brush = new SolidBrush(compass))
-            using (var dot = new SolidBrush(compass))
             using (var format = new StringFormat())
             {
                 format.Alignment = StringAlignment.Center;
@@ -2823,8 +2822,9 @@ namespace Asr
                     SizeF size = g.MeasureString(letters[i], font);
                     PointF at = CompassLetterCentre(bearings[i], size);
 
+                    // Just the letter. A two pixel dot used to be drawn on the same spot, and with thin
+                    // glyphs it showed through and read as a stray dot beside the letters.
                     g.DrawString(letters[i], font, brush, at.X, at.Y, format);
-                    g.FillEllipse(dot, at.X - 1f, at.Y - 1f, 2f, 2f);
                 }
             }
         }
@@ -2909,4 +2909,5 @@ namespace Asr
         }
     }
 }
+
 
