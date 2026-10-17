@@ -168,8 +168,6 @@ namespace Asr
             }
             catch (Exception ex)
             {
-                AsrPlugin.Log("could not read the flight plan list: "
-                    + AsrPlugin.Describe(ex));
             }
         }
 
@@ -183,3 +181,4 @@ namespace Asr
         }
     }
 }
+

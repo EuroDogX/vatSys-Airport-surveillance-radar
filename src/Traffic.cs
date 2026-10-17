@@ -197,7 +197,6 @@ namespace Asr
             }
             catch (Exception ex)
             {
-                AsrPlugin.Log("could not read a radar track: " + AsrPlugin.Describe(ex));
             }
         }
 
@@ -282,7 +281,6 @@ namespace Asr
             }
             catch (Exception ex)
             {
-                AsrPlugin.Log("could not read the track history: " + AsrPlugin.Describe(ex));
             }
 
             if (points.Count > MaxHistoryPoints) points.RemoveRange(0, points.Count - MaxHistoryPoints);
@@ -445,4 +443,5 @@ namespace Asr
         }
     }
 }
+
 

@@ -26,7 +26,6 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 | --- | --- |
 | `AirportSurveillanceRadar.dll` | 插件本体（x86，.NET Framework 4.0） |
 | `settings.json` | 保存的设置和颜色（`Save settings` 写入；见下） |
-| `AirportSurveillanceRadar.log` | 运行日志，出问题时先看它 |
 
 > **从旧名字升级**：以前装在 `Plugins\AirportRunways\`。直接跑 `install.ps1` 即可 —— 它会把 `settings.json` / `setting.json` / `AirportSurveillanceRadar.config` / `AerodromeRadar.config` / `AirportRunways.config` 搬到新文件夹，并**删掉旧文件夹**（否则 vatSys 会把同名插件加载两次）。
 

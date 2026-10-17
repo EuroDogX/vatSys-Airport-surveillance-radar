@@ -9,7 +9,6 @@
 //     Main window -> Windows -> Airport Surveillance Radar
 //     (the child windows share the same list, and get no second entry)
 //
-// Log: AirportSurveillanceRadar.log next to the DLL.
 // Settings: one settings.json next to the DLL, written by "Save settings" in the menu and read back on
 // the next start. The colours live in the same file, in their own section, written as soon as they change.
 // Until "Save settings" is used, the window starts from the defaults in ApplyDefaultSettings().
@@ -39,9 +38,7 @@ namespace Asr
         internal const string PluginCode = "asr";
         internal const string ConfigFileName = "AirportSurveillanceRadar.config";      // read once, from the build before settings.json
         internal const string LegacyConfigFileName = "AirportRunways.config";  // and once from the name before that
-        internal const string LogFileName = "AirportSurveillanceRadar.log";
 
-        private const int MaxLogBytes = 512 * 1024;
 
         private static readonly object Gate = new object();
         private static readonly List<ToolStripMenuItem> MenuItems = new List<ToolStripMenuItem>();
@@ -75,12 +72,10 @@ namespace Asr
         {
             try
             {
-                Log("plug-in constructed");
                 TryRegisterMenu();
             }
             catch (Exception ex)
             {
-                Log("constructor failed: " + Describe(ex));
             }
         }
 
@@ -122,7 +117,6 @@ namespace Asr
                         if (path == null)
                         {
                             airports = new List<AirportInfo>();
-                            Log("ERROR: " + dataNote);
                         }
                         else
                         {
@@ -130,17 +124,13 @@ namespace Asr
                             loadedFrom = path;
                             dataNote = (filePath == null ? dataNote + ", " : string.Empty)
                                 + airports.Count + " airports";
-                            Log("loaded " + airports.Count + " airports from " + path
-                                + " in " + (int)(DateTime.Now - started).TotalMilliseconds + " ms");
 
-                            foreach (AirportInfo airport in airports) LogHeadings(airport);
                         }
                     }
                     catch (Exception ex)
                     {
                         airports = new List<AirportInfo>();
                         dataNote = "could not read Airspace.xml: " + Describe(ex);
-                        Log("ERROR: " + dataNote);
                     }
                 }
 
@@ -149,22 +139,6 @@ namespace Asr
             }
         }
 
-        /// <summary>Logs the measured heading next to the one the designator suggests.</summary>
-        private static void LogHeadings(AirportInfo airport)
-        {
-            foreach (PhysicalRunway runway in airport.Runways)
-            {
-                double difference = Math.Abs(AngleDifference(runway.TrueHeadingDeg, runway.DesignatorDegrees));
-                if (difference < 0.5) continue;                 // only worth a line when it differs
-
-                Log("  " + airport.Icao + " " + runway.Label + ": measured "
-                    + FormatDegrees(runway.TrueHeadingDeg) + ", designator implies "
-                    + FormatDegrees(runway.DesignatorDegrees) + " (" + difference.ToString("0.#") + " deg apart)");
-            }
-
-            foreach (RunwayEnd end in airport.UnpairedEnds)
-                Log("  " + airport.Icao + " " + end.Name + ": no reciprocal end in Airspace.xml");
-        }
 
         internal static double AngleDifference(double a, double b)
         {
@@ -198,7 +172,6 @@ namespace Asr
                 }
                 catch (Exception ex)
                 {
-                    Log("could not marshal the menu registration onto the UI thread: " + Describe(ex));
                 }
             }
 
@@ -232,7 +205,6 @@ namespace Asr
                         MenuItems.Add(item);
                     }
 
-                    Log("Windows -> " + PluginName + " registered (main window only)");
 
                     // "Start with vatSys": wait until its main window is really up, then a few seconds more,
                     // and open. The window is shown through vatSys' own Show(owner) and EnsureWindowVisible,
@@ -242,7 +214,6 @@ namespace Asr
                 }
                 catch (Exception ex)
                 {
-                    Log("could not register the menu item: " + Describe(ex));
                 }
             }
         }
@@ -287,7 +258,6 @@ namespace Asr
             }
             catch (Exception ex)
             {
-                Log("could not start the open timer: " + Describe(ex));
             }
         }
 
@@ -299,12 +269,10 @@ namespace Asr
                 if (main == null || !main.Visible) return;          // not up yet; keep looking
 
                 openTimer.Stop();
-                Log("vatSys' main window is up: opening the window");
                 ShowWindow();
             }
             catch (Exception ex)
             {
-                Log("could not open the window: " + Describe(ex));
             }
         }
 
@@ -319,7 +287,6 @@ namespace Asr
                     window = new RunwayWindow();
                     Form main = MainFormIfReady();
                     if (main != null) window.Show(main);
-                    Log("window created");
                 }
                 else
                 {
@@ -331,7 +298,6 @@ namespace Asr
             }
             catch (Exception ex)
             {
-                Log("could not open the window: " + Describe(ex));
             }
         }
 
@@ -404,7 +370,6 @@ namespace Asr
             }
             catch (Exception ex)
             {
-                Log("could not read " + ConfigFileName + ": " + Describe(ex));
             }
 
             return values;
@@ -420,7 +385,6 @@ namespace Asr
             }
             catch (Exception ex)
             {
-                Log("could not write " + SettingFile.PathFor(PluginDirectory()) + ": " + Describe(ex));
                 return false;
             }
         }
@@ -431,29 +395,6 @@ namespace Asr
 
         // ------------------------------------------------------------------ log
 
-        internal static void Log(string message)
-        {
-            try
-            {
-                string path = Path.Combine(PluginDirectory(), LogFileName);
-
-                var info = new FileInfo(path);
-                if (info.Exists && info.Length > MaxLogBytes)
-                {
-                    try { File.Delete(path); }
-                    catch { }
-                }
-
-                using (var writer = new StreamWriter(path, true, new UTF8Encoding(false)))
-                {
-                    writer.WriteLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
-                        + "  " + message);
-                }
-            }
-            catch
-            {
-            }
-        }
 
         internal static string Describe(Exception ex)
         {
@@ -1073,9 +1014,6 @@ namespace Asr
         {
             if (ValuePrompt.TryParse(text, minimum, maximum, step, out value)) return true;
 
-            AsrPlugin.Log("menu: \"" + (text ?? string.Empty) + "\" is not a number in "
-                + minimum.ToString(CultureInfo.InvariantCulture) + " - "
-                + maximum.ToString(CultureInfo.InvariantCulture));
             return false;
         }
 
@@ -1190,7 +1128,6 @@ namespace Asr
         {
             if (!diagram.AlignParallelToScreen(screenBearingDeg))
             {
-                AsrPlugin.Log("Parallel to Screen: no runway to align to");
                 return;
             }
 
@@ -1266,7 +1203,6 @@ namespace Asr
                 Color wanted;
                 if (!ChartColours.TryParseColour(text, out wanted))
                 {
-                    AsrPlugin.Log("colours: \"" + text + "\" is not a colour");
                     return;
                 }
 
@@ -1334,7 +1270,6 @@ namespace Asr
                     Color colour;
                     if (!ChartColours.TryParseColour(text, out colour))
                     {
-                        AsrPlugin.Log("colours: ignoring \"" + text + "\" for " + name);
                         continue;
                     }
 
@@ -1345,7 +1280,6 @@ namespace Asr
             }
             catch (Exception ex)
             {
-                AsrPlugin.Log("could not read setting.json: " + AsrPlugin.Describe(ex));
             }
         }
 
@@ -1411,15 +1345,11 @@ namespace Asr
                     if (byCallsign != null) return byCallsign;
                 }
 
-                AsrPlugin.Log("no track found for " + target.Label + " (pilot="
-                    + (target.Pilot != null) + ", radar=" + (target.Radar != null)
-                    + ", fdr=" + (target.Fdr != null) + ")");
 
                 return null;
             }
             catch (Exception ex)
             {
-                AsrPlugin.Log("could not find the track: " + AsrPlugin.Describe(ex));
                 return null;
             }
         }
@@ -1432,8 +1362,6 @@ namespace Asr
                 Track track = TrackOf(target);
                 if (track == null)
                 {
-                    AsrPlugin.Log("no track for " + (target == null ? "?" : target.Label)
-                        + ", so no aircraft menu");
                     return;
                 }
 
@@ -1441,7 +1369,6 @@ namespace Asr
             }
             catch (Exception ex)
             {
-                AsrPlugin.Log("could not open the aircraft menu: " + AsrPlugin.Describe(ex));
             }
         }
 
@@ -1458,12 +1385,9 @@ namespace Asr
                 // The chart shows the selection too, so a click gives an answer even when the ASD window
                 // is not on screen.
                 diagram.SelectedKey = ReferenceEquals(MMI.SelectedTrack, track) ? target.Key : null;
-                AsrPlugin.Log("selected " + (target == null ? "?" : target.Label)
-                    + " (vatSys selected: " + (MMI.SelectedTrack == null ? "none" : "yes") + ")");
             }
             catch (Exception ex)
             {
-                AsrPlugin.Log("could not select the track: " + AsrPlugin.Describe(ex));
             }
         }
 
@@ -1507,7 +1431,6 @@ namespace Asr
             }
             catch (Exception ex)
             {
-                AsrPlugin.Log("could not follow vatSys' selection: " + AsrPlugin.Describe(ex));
             }
         }
 
@@ -1516,8 +1439,6 @@ namespace Asr
         {
             if (target == null) return;
 
-            AsrPlugin.Log("remark editor for " + target.Label + " (current \""
-                + (target.Remark ?? string.Empty) + "\")");
 
             editingRemark = true;                       // the box must not be covered by the lift
             try
@@ -1533,7 +1454,6 @@ namespace Asr
             catch (Exception ex)
             {
                 editingRemark = false;
-                AsrPlugin.Log("could not edit the remark: " + AsrPlugin.Describe(ex));
             }
         }
 
@@ -1551,18 +1471,15 @@ namespace Asr
 
                 if (fdr == null)
                 {
-                    AsrPlugin.Log("no flight plan for " + target.Label + ", so nowhere to put the remark");
                     return;
                 }
 
                 fdr.LabelOpData = text ?? string.Empty;
                 TrafficStore.SetRemark(target.Key, text);
                 diagram.Invalidate();
-                AsrPlugin.Log("remark for " + target.Label + " set to \"" + (text ?? string.Empty) + "\"");
             }
             catch (Exception ex)
             {
-                AsrPlugin.Log("could not set the remark: " + AsrPlugin.Describe(ex));
             }
         }
 
@@ -1578,7 +1495,6 @@ namespace Asr
             }
             catch (Exception ex)
             {
-                AsrPlugin.Log("could not ensure the window is visible: " + AsrPlugin.Describe(ex));
             }
         }
 
@@ -1676,7 +1592,6 @@ namespace Asr
             }
             catch (Exception ex)
             {
-                AsrPlugin.Log("always on top: " + AsrPlugin.Describe(ex));
             }
         }
 
@@ -1838,7 +1753,6 @@ namespace Asr
             }
             catch (Exception ex)
             {
-                AsrPlugin.Log("could not read the menu colour: " + AsrPlugin.Describe(ex));
                 return menu.BackColor;
             }
         }
@@ -1896,7 +1810,6 @@ namespace Asr
             }
             catch (Exception ex)
             {
-                AsrPlugin.Log("LoadData failed: " + AsrPlugin.Describe(ex));
             }
         }
 
@@ -2013,15 +1926,11 @@ namespace Asr
                 catch (Exception ex)
                 {
                     saved = false;
-                    AsrPlugin.Log("could not write the colours: " + AsrPlugin.Describe(ex));
                 }
             }
 
             savedAt = saved ? DateTime.Now : savedAt;
 
-            AsrPlugin.Log(saved
-                ? "settings and colours saved (" + values.Count + " entries)"
-                : "settings could not be saved");
 
         }
 
@@ -2073,7 +1982,6 @@ namespace Asr
             if (TryNumber(saved, "hideabove", out number)) diagram.HideAboveFt = number;
             if (TryNumber(saved, "hidebelow", out number)) diagram.HideBelowFt = number;
 
-            AsrPlugin.Log("settings loaded (" + saved.Count + " entries)");
         }
 
         private static bool TryNumber(Dictionary<string, string> values, string key, out double number)
@@ -2135,4 +2043,7 @@ namespace Asr
         }
     }
 }
+
+
+
 

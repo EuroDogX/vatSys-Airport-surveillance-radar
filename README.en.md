@@ -26,7 +26,6 @@ The plug-in lands in `<profile>\Plugins\AirportSurveillanceRadar\`:
 | --- | --- |
 | `AirportSurveillanceRadar.dll` | the plug-in (x86, .NET Framework 4.0) |
 | `settings.json` | saved settings and colours (written by `Save settings`) |
-| `AirportSurveillanceRadar.log` | run log — look here first when something misbehaves |
 
 > **Upgrading from the old name**: it used to install into `Plugins\AirportRunways\`. Just run `install.ps1`: it carries `settings.json`, `setting.json`, `AirportSurveillanceRadar.config`, `AerodromeRadar.config` and `AirportRunways.config` over to the new folder and **removes the old one** (vatSys would otherwise load both copies of the plug-in).
 

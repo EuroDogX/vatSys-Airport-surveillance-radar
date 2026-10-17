@@ -261,10 +261,6 @@ namespace Asr
 
             try
             {
-                AsrPlugin.Log("remark box: window " + Size.Width + "x" + Size.Height
-                    + ", input " + input.Width + "x" + input.Height
-                    + " at " + input.Left + "," + input.Top
-                    + ", back " + boxBack.ToString() + ", fore " + boxFore.ToString());
             }
             catch
             {
@@ -278,7 +274,6 @@ namespace Asr
             }
             catch (Exception ex)
             {
-                AsrPlugin.Log("could not clip the pointer: " + AsrPlugin.Describe(ex));
             }
 
             shownAt = DateTime.UtcNow;
