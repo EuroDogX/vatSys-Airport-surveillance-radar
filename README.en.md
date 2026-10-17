@@ -27,6 +27,25 @@ The plug-in lands in `<profile>\Plugins\AirportSurveillanceRadar\`:
 | `AirportSurveillanceRadar.dll` | the plug-in (x86, .NET Framework 4.0) |
 | `settings.json` | saved settings and colours (written by `Save settings`) |
 
+### Repository layout
+
+```
+src\       the plug-in sources (C# 5, .NET Framework 4.0 / x86)
+  AirportSurveillanceRadar.cs   plug-in entry point, window, context menu, settings
+  RunwayDiagram.cs              the chart control: geometry, drawing, labels, input
+  RunwayData.cs                 Airspace.xml and runway data
+  Traffic.cs / FlightPlans.cs   targets, tracks, flight plans
+  ChartColours.cs / ValuePrompt.cs  colours and the in-place input box
+  Properties\AssemblyInfo.cs    version and InternalsVisibleTo
+selftest\  the self test (575 checks, no vatSys needed)
+  run-selftest.ps1              builds and runs it, renders land in selftest\generated\
+  preview\preview-readme.png    the picture above, a real window screenshot
+build.ps1  one command, output in dist\
+sample-settings.json  what the settings file looks like (reference only, never read)
+dist\      build output (AirportSurveillanceRadar.dll / .pdb)
+```
+
+Window: opens at **360×220**, minimum **200×80**; the **window size is not saved**, so every start is 360×220 — everything else is written to `settings.json` by `Save settings`.
 > **Upgrading from the old name**: it used to install into `Plugins\AirportRunways\`. Just run `install.ps1`: it carries `settings.json`, `setting.json`, `AirportSurveillanceRadar.config`, `AerodromeRadar.config` and `AirportRunways.config` over to the new folder and **removes the old one** (vatSys would otherwise load both copies of the plug-in).
 
 Open it in vatSys with **Windows → Airport Surveillance Radar**.
@@ -71,7 +90,7 @@ Mouse and keyboard:
 | Drag a label | move one aircraft's three-row label, leader line included |
 | Pick an airport | the view frames that airport's runway group |
 
-The window itself opens at its **smallest size, 480×320**. It can be dragged larger, and its caption carries a minimise box and a close box but **no maximise** — to see more of the chart, zoom with the wheel rather than filling the screen. Resizing never changes the scale, only how much of the chart is visible.
+The window opens at **360×220** with a **200×80** minimum (anything smaller would be just the title bar) and can be dragged as large as you like. The **window size is not a setting and is never saved**: every start begins at 360×220, and a size you drag out lasts for the session only — everything else is still governed by `Save settings`. Resizing never changes the scale, only how much of the chart is visible — zoom with the wheel to see more.
 
 ---
 
@@ -170,4 +189,7 @@ generated\                   pictures rendered by the self test (not committed)
 - Airport data comes from the profile's `Airspace.xml`; an airport without runway coordinates cannot be drawn.
 - Flight plans are looked up **by callsign** rather than taken from `RadarTrack.CoupledFDR`, so "no plan" means a genuine miss.
 - The window's position and size are vatSys's business; the plug-in does not save them.
+
+
+
 

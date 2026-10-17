@@ -4100,9 +4100,9 @@ class AirportSurveillanceRadarSelfTest
                 Check("没选机场时显示 AIRPORT NOT CHOSEN",
                     RunwayDiagram.NoAirportMessage == "AIRPORT NOT CHOSEN", RunwayDiagram.NoAirportMessage);
 
-                Check("窗口启动时就是最小尺寸",
-                    window.Width == window.MinimumSize.Width && window.Height == window.MinimumSize.Height,
-                    window.Size.ToString() + " (minimum " + window.MinimumSize.ToString() + ")");
+                Check("窗口打开时是 360x220，最小 200x80",
+                    window.Size == new Size(360, 220) && window.MinimumSize == new Size(200, 80),
+                    "size=" + window.Size.ToString() + " minimum=" + window.MinimumSize.ToString());
 
                 // vatSys' BaseForm paints its own title bar, so the buttons come from its own properties --
                 // not from the native window style, which it ignores.
@@ -4980,6 +4980,9 @@ class AirportSurveillanceRadarSelfTest
         return inner.GetType().Name + ": " + inner.Message + "   @ " + kept;
     }
 }
+
+
+
 
 
 

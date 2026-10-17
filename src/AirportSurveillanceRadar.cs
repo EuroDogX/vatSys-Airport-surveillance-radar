@@ -39,7 +39,6 @@ namespace Asr
         internal const string ConfigFileName = "AirportSurveillanceRadar.config";      // read once, from the build before settings.json
         internal const string LegacyConfigFileName = "AirportRunways.config";  // and once from the name before that
 
-
         private static readonly object Gate = new object();
         private static readonly List<ToolStripMenuItem> MenuItems = new List<ToolStripMenuItem>();
 
@@ -139,7 +138,6 @@ namespace Asr
             }
         }
 
-
         internal static double AngleDifference(double a, double b)
         {
             double difference = Math.Abs(a - b) % 360.0;
@@ -204,7 +202,6 @@ namespace Asr
                             type, CustomToolStripMenuItemCategory.Windows, item));
                         MenuItems.Add(item);
                     }
-
 
                     // "Start with vatSys": wait until its main window is really up, then a few seconds more,
                     // and open. The window is shown through vatSys' own Show(owner) and EnsureWindowVisible,
@@ -395,7 +392,6 @@ namespace Asr
 
         // ------------------------------------------------------------------ log
 
-
         internal static string Describe(Exception ex)
         {
             if (ex == null) return "unknown error";
@@ -466,10 +462,12 @@ namespace Asr
         {
             Text = AsrPlugin.PluginCode.ToUpperInvariant();
 
-            // The window opens at its smallest size: a chart is glanced at far more often than it is
-            // studied, and it is resized by dragging when it is not.
-            MinimumSize = new Size(480, 320);
-            Size = MinimumSize;
+            // Opens at 360x220 - a chart glanced at rather than studied - and can be dragged from 200x80
+            // up. The window size is deliberately not one of the settings: it is never saved, so every
+            // start begins at 360x220 and the size you drag it to lasts for the session only.
+
+            MinimumSize = new Size(200, 80);
+            Size = new Size(360, 220);
             HideOnClose = true;
 
             // vatSys' BaseForm paints its own title bar, so the buttons are asked for through its own
@@ -1345,7 +1343,6 @@ namespace Asr
                     if (byCallsign != null) return byCallsign;
                 }
 
-
                 return null;
             }
             catch (Exception ex)
@@ -1438,7 +1435,6 @@ namespace Asr
         private void EditRemark(TrafficTarget target, Point at)
         {
             if (target == null) return;
-
 
             editingRemark = true;                       // the box must not be covered by the lift
             try
@@ -1931,7 +1927,6 @@ namespace Asr
 
             savedAt = saved ? DateTime.Now : savedAt;
 
-
         }
 
         /// <summary>
@@ -2043,7 +2038,4 @@ namespace Asr
         }
     }
 }
-
-
-
 

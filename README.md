@@ -27,6 +27,25 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 | `AirportSurveillanceRadar.dll` | 插件本体（x86，.NET Framework 4.0） |
 | `settings.json` | 保存的设置和颜色（`Save settings` 写入；见下） |
 
+### 仓库结构
+
+```
+src\       插件源码（C# 5，.NET Framework 4.0 / x86）
+  AirportSurveillanceRadar.cs   插件入口、窗口、右键菜单、设置读写
+  RunwayDiagram.cs              图表控件：几何、绘制、标牌、交互
+  RunwayData.cs                 Airspace.xml 读取与跑道数据
+  Traffic.cs / FlightPlans.cs   机组、航迹、飞行计划
+  ChartColours.cs / ValuePrompt.cs  颜色与就地输入框
+  Properties\AssemblyInfo.cs    版本与 InternalsVisibleTo
+selftest\  自测程序（575 项检查，无需 vatSys 运行）
+  run-selftest.ps1              编译并运行，渲染图输出到 selftest\generated\
+  preview\preview-readme.png    上面那张预览图（真实窗口截图）
+build.ps1  一条命令构建到 dist\
+sample-settings.json  设置文件的样子（仅供参考，不会被读取）
+dist\      构建产物（AirportSurveillanceRadar.dll / .pdb）
+```
+
+窗口：打开时 **360×220**，最小 **200×80**；**窗口尺寸不保存**，每次启动都回到 360×220，其它设置由 `Save settings` 写入 `settings.json`。
 > **从旧名字升级**：以前装在 `Plugins\AirportRunways\`。直接跑 `install.ps1` 即可 —— 它会把 `settings.json` / `setting.json` / `AirportSurveillanceRadar.config` / `AerodromeRadar.config` / `AirportRunways.config` 搬到新文件夹，并**删掉旧文件夹**（否则 vatSys 会把同名插件加载两次）。
 
 装好后在 vatSys 里打开：**Windows → Airport Surveillance Radar**。
@@ -71,7 +90,7 @@ Save settings
 | 拖动标牌 | 挪动某个机组的三行标牌，带引线 |
 | 选机场 | 视图自动框住该机场的跑道群 |
 
-窗口本身：启动时就用**最小尺寸 480×320**（可以拖边框放大，标题栏上有最小化和关闭，**没有最大化** —— 需要看更多范围时用滚轮缩放，而不是把窗口铺满）。改变窗口大小时**比例尺不变**，只是可见范围变大。
+窗口本身：打开时 **360×220**，最小 **200×80**（再小就只剩标题栏了），可以随意拖大。**窗口尺寸不进设置、不保存** —— 每次启动都是 360×220，你拖出来的大小只在本次会话有效；其它设置仍由 `Save settings` 决定。改变窗口大小时**比例尺不变**，只是可见范围变大；要看更多范围也可以直接滚轮缩放。
 
 ---
 
@@ -179,4 +198,7 @@ generated\                   自测渲染出的过程图（不进仓库）
 - 机场数据来自当前 profile 的 `Airspace.xml`，没有跑道坐标的机场画不出来。
 - 飞行计划按**呼号**查（不用 `RadarTrack.CoupledFDR` 的耦合结果），查不到才算"无计划"。
 - 窗口位置/大小由 vatSys 的窗口管理决定，插件本身不保存。
+
+
+
 
