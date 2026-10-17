@@ -1,5 +1,5 @@
 {
-  // Written by the Aerodrome Radar plug-in. Sections: settings, colours ("#RRGGBB").
+  // Written by the Airport Surveillance Radar plug-in. Sections: settings, colours ("#RRGGBB").
   "settings": {
     "extension": "50",
     "extmarks": "1",
@@ -12,13 +12,13 @@
     "rings": "0",
     "ringspacing": "10",
     "ringcount": "20",
+    "radials": "0",
     "ringlabels": "1",
     "ringoffset": "135",
     "ringnumberevery": "1",
     "vector": "1.0",
     "dots": "5",
     "rotation": "0.0",
-    "range": "2",
     "labelfields": "1111111",
     "distancekinds": "6",
     "runwaykinds": "7",
@@ -32,6 +32,7 @@
   },
   "colours": {
     "Background": "#141414",
+    "Runway": "#FFFFFF",
     "ExtensionLine": "#808080",
     "ExtensionMark": "#464747",
     "Threshold4Km": "#AE0404",
@@ -40,9 +41,11 @@
     "Compass": "#FFFFFF",
     "CentreMarker": "#545556",
     "RunwayNumber": "#A3A2A2",
-    "Traffic": "#D0D0CD",
+    "Traffic": "#969696",
     "TrafficArrival": "#FAEF3B",
     "TrafficLocal": "#00B4FF",
-    "TrafficNoPlan": "#FF9C37"
+    "TrafficRoundTrip": "#22B14C",
+    "TrafficNoPlan": "#FF9C37",
+    "TrafficUnrelated": "#969696"
   }
 }

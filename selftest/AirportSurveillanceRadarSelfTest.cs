@@ -3173,8 +3173,8 @@ class AirportSurveillanceRadarSelfTest
                     && BoxAfter(menu, "Rotate (deg)") != null, null);
 
                 var ringsMenu = SubmenuNamed(menu, "Range Rings");
-                Check("Range Rings is a submenu with Show, separators and five values (no slider)",
-                    ringsMenu.DropDownItems.Count == 13,
+                Check("Range Rings is a submenu with Show, separators and six values (no slider)",
+                    ringsMenu.DropDownItems.Count == 15,
                     ringsMenu.DropDownItems.Count + " entry(ies)");
 
                 var labelCountEntry = ringsMenu.DropDownItems[7] as ToolStripMenuItem;
@@ -3252,7 +3252,43 @@ class AirportSurveillanceRadarSelfTest
                         && Math.Abs(diagram.RingLabelBearing(1) - 135.0) < 1e-9,
                         diagram.RingLabelOffset + " -> " + diagram.RingLabelBearing(1));
                 }
-                // --- the values in the menu: each has a box that is always there
+                // --- radial bearing lines: 360/count, tied to the rings, bearing written beside them
+                int radialBefore = diagram.RadialCount;
+                diagram.RadialCount = 8;
+                Check("径向线：每条的角度是 360 除以条数",
+                    Math.Abs(diagram.RadialBearing(1) - 45.0) < 1e-9
+                    && Math.Abs(diagram.RadialBearing(3) - 135.0) < 1e-9,
+                    diagram.RadialBearing(1).ToString(CultureInfo.InvariantCulture));
+
+                diagram.RadialCount = 99;
+                Check("径向线最多 12 条", diagram.RadialCount == RunwayDiagram.MaximumRadialCount
+                    && RunwayDiagram.MaximumRadialCount == 12, diagram.RadialCount.ToString(CultureInfo.InvariantCulture));
+
+                diagram.RadialCount = -3;
+                Check("负数等于关闭", diagram.RadialCount == 0, null);
+
+                diagram.RadialCount = 6;
+                diagram.RingsVisible = false;
+                Check("距离环关闭时没有环，径向线也没有长度", diagram.RingRadiiKm().Count == 0, null);
+
+                diagram.RingsVisible = true;
+                diagram.RingCount = 20;
+                diagram.SetRange(RunwayDiagram.KilometresToNm(1.0));
+                Check("距离环一直画到最后一个（即使显示不下）", diagram.RingRadiiKm().Count == 20,
+                    diagram.RingRadiiKm().Count + " ring(s)");
+
+                PointF radialCentre = diagram.AirportCentrePixel();
+                PointF farEast = new PointF(radialCentre.X + 100000f, radialCentre.Y);
+                PointF edgeHit = diagram.RadialPointAtEdge(radialCentre, farEast);
+                Check("环没画全时径向线画到窗口边缘",
+                    Math.Abs(edgeHit.X - diagram.Width) <= 1.5f || Math.Abs(edgeHit.X) <= 1.5f,
+                    edgeHit.ToString());
+
+                Check("菜单里有径向线条数的输入框",
+                    BoxAfter(ringsMenu, "Radial lines (0 = off, max 12)") != null, null);
+
+                diagram.RadialCount = radialBefore;
+
                 var coloursMenu = SubmenuNamed(menu, "Colours");
 
                 Check("菜单里的输入框都是常驻的（不靠点击创建）",
@@ -4944,6 +4980,7 @@ class AirportSurveillanceRadarSelfTest
         return inner.GetType().Name + ": " + inner.Message + "   @ " + kept;
     }
 }
+
 
 
 

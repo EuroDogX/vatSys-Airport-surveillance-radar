@@ -45,8 +45,8 @@ Extension Line             ▸   Length (km) / Marks / Mark interval (km) / Mark
                                Number every (marks) / ─── / Reminder line /
                                Reminder distance (km) / Reminder length (px)
 Range Rings                ▸   Show / ─── / Count (0 = auto) / Spacing km (0 = auto) / ─── /
-                               Label count (0 = off) / Number every (rings) /
-                               Labels rotate (deg) / slider
+Label count (0 = off, max 8) / Number every (rings) /
+                               Labels rotate (deg) / Radial lines (0 = off, max 12)
 Label Fields               ▸   Callsign / Runway / Type / Wake / Altitude / Speed / Distance
                                ───
                                Show distance ▸   Departures / Arrivals / Local / Other
@@ -128,6 +128,17 @@ Units: extensions, reminder line, mark interval and ring spacing in **kilometres
 
 ---
 
+### Radial lines
+
+`Range Rings ▸ → Radial lines (0 = off, max 12)`
+
+Bearing lines radiate from the middle of the runway system; they need the range rings to be on.
+
+- **0–12** lines (0 turns them off), one every **360 ÷ count** degrees (eight lines: 0°, 45°, 90° …);
+- **length = the reach of the rings**: they run out to the **outermost** ring even when the view is zoomed in too far to show it (the excess is clipped by the window), and when the ring itself is off screen they run right out to the **window edge**;
+- each line carries its **bearing** (`000/045/090` …) at the far end: on the ring when it is on screen, pushed inwards along the line when it is not, and nudged 9 px to the right of the line so the numbers never pile up in a corner;
+- like the rings, every ring up to the last one is produced when a count is set (auto stops at the edge of the view), and rings entirely outside the window are not drawn at all (so panning stays smooth at high zoom);
+- the count is saved in `settings.json` as `radials` by `Save settings`.
 ## 5. Self test
 
 ```powershell
@@ -135,7 +146,7 @@ powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1          # 
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # rebuild first
 ```
 
-**568 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring, extensions and marks, the reminder line, rings and spokes, label layout and overlap, the per-kind distance/runway switches, traffic colouring, menu structure and tick states, `settings.json` round trips and the migration of the older files, plus a few pixel-level checks on real renders. The README picture is `selftest\preview\preview-readme.png` (a real window screenshot); the pictures the self test renders go to `selftest\generated\`.
+**575 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring, extensions and marks, the reminder line, rings and spokes, label layout and overlap, the per-kind distance/runway switches, traffic colouring, menu structure and tick states, `settings.json` round trips and the migration of the older files, plus a few pixel-level checks on real renders. The README picture is `selftest\preview\preview-readme.png` (a real window screenshot); the pictures the self test renders go to `selftest\generated\`.
 
 ## 6. Layout
 
@@ -160,3 +171,4 @@ generated\                   pictures rendered by the self test (not committed)
 - Airport data comes from the profile's `Airspace.xml`; an airport without runway coordinates cannot be drawn.
 - Flight plans are looked up **by callsign** rather than taken from `RadarTrack.CoupledFDR`, so "no plan" means a genuine miss.
 - The window's position and size are vatSys's business; the plug-in does not save them.
+

@@ -45,8 +45,8 @@ Extension Line             ▸   Length (km) / Marks / Mark interval (km) / Mark
                                Number every (marks) / ─── / Reminder line /
                                Reminder distance (km) / Reminder length (px)
 Range Rings                ▸   Show / ─── / Count (0 = auto) / Spacing km (0 = auto) / ─── /
-                               Label count (0 = off) / Number every (rings) /
-                               Labels rotate (deg) / 滑条
+Label count (0 = off, max 8) / Number every (rings) /
+                               Labels rotate (deg) / Radial lines (0 = off, max 12)
 Label Fields               ▸   Callsign / Runway / Type / Wake / Altitude / Speed / Distance
                                ───
                                Show distance ▸   Departures / Arrivals / Local / Other
@@ -136,6 +136,18 @@ Save settings
 
 ---
 
+### 径向线（Radial lines）
+
+`Range Rings ▸ → Radial lines (0 = off, max 12)`
+
+从跑道中心向外辐射的航向线，**必须打开距离环**才画：
+
+- 条数可选 **0–12**（`0` = 关闭）；每条之间的角度 = **360 ÷ 条数**（8 条即 0°、45°、90°…）；
+- **长度 = 距离环的长度**：一直画到**最外圈**距离环，即使当前缩放显示不全（超出部分被窗口裁掉）；环没画全时线会**一直画到窗口边缘**；
+- 每条线的末端写上它的**航向**（三位数 `000/045/090…`）：正常标在**最外圈环上**，环超出窗口时沿线**往里推**到窗口内，并偏在线**右侧 9 px**，所以缩放时不会挤到角落；
+- 与距离环一样，**有圈数就画到最后一个环**（自动模式才按窗口裁），并且完全在窗口外的环不绘制（高倍缩放拖动不卡）；
+- 条数会随 `Save settings` 写入 `settings.json` 的 `radials`。
+
 ## 5. 自测
 
 ```powershell
@@ -143,7 +155,7 @@ powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1          # 
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # 先重新编译
 ```
 
-**568 项检查**，覆盖：坐标/方位/投影与北朝上的几何、跑道中心点、延长线与刻度、Reminder line、距离环与辐条、标牌排布与重叠、按机组类型的距离/跑道开关、颜色分色、菜单结构与勾选状态、`settings.json` 读写与旧文件迁移、以及若干真实渲染的像素级检查。README 用的是 `selftest\preview\preview-readme.png`（一张真实窗口截图）；自测渲染出的过程图都写到 `selftest\generated\`。
+**575 项检查**，覆盖：坐标/方位/投影与北朝上的几何、跑道中心点、延长线与刻度、Reminder line、距离环与辐条、标牌排布与重叠、按机组类型的距离/跑道开关、颜色分色、菜单结构与勾选状态、`settings.json` 读写与旧文件迁移、以及若干真实渲染的像素级检查。README 用的是 `selftest\preview\preview-readme.png`（一张真实窗口截图）；自测渲染出的过程图都写到 `selftest\generated\`。
 
 ## 6. 目录结构
 
@@ -168,3 +180,4 @@ generated\                   自测渲染出的过程图（不进仓库）
 - 机场数据来自当前 profile 的 `Airspace.xml`，没有跑道坐标的机场画不出来。
 - 飞行计划按**呼号**查（不用 `RadarTrack.CoupledFDR` 的耦合结果），查不到才算"无计划"。
 - 窗口位置/大小由 vatSys 的窗口管理决定，插件本身不保存。
+

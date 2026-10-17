@@ -258,6 +258,7 @@ namespace Asr
 
         private bool ringsVisible;
         private double ringIntervalKm = 10.0;
+        private int radialCount;
         private int ringCount = 20;
         private int ringLabelCount;
         private int ringNumberEvery = 1;
@@ -507,6 +508,31 @@ namespace Asr
         }
 
         /// <summary>Hard ceiling on the rings drawn when the count is left on auto.</summary>
+        /// <summary>
+        /// How many bearing lines radiate from the runway middle, evenly spaced, 0 for none. They only make
+        /// sense with the rings up: each line ends on the last ring and carries its bearing.
+        /// </summary>
+        internal int RadialCount
+        {
+            get { return radialCount; }
+            set
+            {
+                radialCount = value <= 0 ? 0 : Math.Min(MaximumRadialCount, value);
+                Invalidate();
+            }
+        }
+
+        /// <summary>Hard ceiling on the radial lines, so the chart stays readable.</summary>
+        internal const int MaximumRadialCount = 12;
+
+        /// <summary>The true bearing of radial <paramref name="index"/>: the lines share 360 degrees.</summary>
+        internal double RadialBearing(int index)
+        {
+            if (radialCount <= 0) return 0;
+
+            return 360.0 * index / radialCount;
+        }
+
         internal const int MaximumRingCount = 24;
 
         /// <summary>How many spokes carry ring labels at most.</summary>
@@ -700,12 +726,16 @@ namespace Asr
             double step = ringIntervalKm > 0 ? ringIntervalKm : NiceKilometres(rangeKm / 3.0);
             double limit = Math.Max(rangeKm, RingLimitKm());
 
-            for (double radius = step; radius <= limit; radius += step)
-            {
-                radii.Add(radius);
+            // With a count set in the menu every ring is produced, right up to the last one, even when the
+            // window is zoomed in too far to show it: the ones off screen are simply clipped, and the radial
+            // lines still reach the outermost ring. On auto the rings stop at the edge of the view.
+            int wanted = ringCount > 0 ? ringCount : MaximumRingCount;
 
-                if (ringCount > 0 && radii.Count >= ringCount) break;
-                if (ringCount <= 0 && radii.Count >= MaximumRingCount) break;   // auto: keep it sane
+            for (double radius = step; radii.Count < wanted && radius > 0; radius += step)
+            {
+                if (ringCount <= 0 && radius > limit) break;
+
+                radii.Add(radius);
             }
 
             return radii;
@@ -1046,7 +1076,6 @@ namespace Asr
         /// <summary>Grey for a flight that neither leaves from nor goes to the airport on screen.</summary>
         internal static readonly Color DefaultUnrelated = Color.FromArgb(150, 150, 150);
 
-
         /// <summary>How far the drawing colours are lifted towards white.</summary>
         internal const double BrightnessBoost = 0.35;
 
@@ -1138,7 +1167,6 @@ namespace Asr
             get { return trafficUnrelated; }
         }
 
-
         /// <summary>
         /// Which half of the flash is showing. The window's flash timer turns it over; the self test sets
         /// it by hand so a render is reproducible.
@@ -1228,8 +1256,6 @@ namespace Asr
 
             return traffic;
         }
-
-
 
         /// <summary>MMI.VelocityVectors, clamped the way the ASD clamps it (1 to 5 minutes).</summary>
         internal static double DefaultVectorMinutes()
@@ -1855,10 +1881,63 @@ namespace Asr
                     float pixels = (float)(KilometresToNm(radiusKm) * pixelsPerNm);
                     if (pixels < 2f) continue;
 
+                    // A ring that cannot reach the window is invisible anyway; drawing one whose
+                    // radius runs into millions of pixels is what made panning slow at high zoom.
+                    if (pixels > FarthestVisiblePixels(anchor)) continue;
+
                     g.DrawEllipse(pen, anchor.X - pixels, anchor.Y - pixels, pixels * 2, pixels * 2);
                 }
             }
 
+            // The radials: one line every 360/count degrees, from the runway middle out to the last ring,
+            // with the bearing written at the far end. They belong to the rings, so they follow them.
+            if (radialCount > 0 && radii.Count > 0)
+            {
+                double reachNm = KilometresToNm(radii[radii.Count - 1]);
+                float length = (float)(reachNm * pixelsPerNm);
+                float beyond = length + 10f;                       // the label sits just past the line
+
+                using (var radialPen = new Pen(Color.FromArgb(150, ring), 1f))
+                using (var labelBrush = new SolidBrush(ringLabel))
+                using (var format = new StringFormat())
+                {
+                    format.Alignment = StringAlignment.Center;
+                    format.LineAlignment = StringAlignment.Center;
+
+                    for (int radial = 0; radial < radialCount; radial++)
+                    {
+                        double bearing = RadialBearing(radial);
+                        PointF offset = DiagramGeometry.ScreenOffset(bearing, reachNm, pixelsPerNm, rotationDegrees);
+                        PointF end = new PointF(anchor.X + offset.X, anchor.Y + offset.Y);
+                        g.DrawLine(radialPen, anchor, RadialPointAtEdge(anchor, end));
+
+                        // The bearing is written on the last ring, nudged a little to the right of its own
+                        // line so the number does not sit on it. When the ring runs past the window the number
+                        // is pushed inwards along the line, so it stays readable at every zoom.
+                        float alongX = end.X - anchor.X;
+                        float alongY = end.Y - anchor.Y;
+                        float span = (float)Math.Sqrt(alongX * alongX + alongY * alongY);
+                        PointF label = new PointF(anchor.X, anchor.Y);
+
+                        if (span > 0.5f)
+                        {
+                            float unitX = alongX / span;
+                            float unitY = alongY / span;
+
+                            // the ring itself when it is on screen, the point it leaves the window when not
+                            PointF onRing = RadialPointInsideWindow(anchor, end);
+
+                            label = RadialLabelPoint(new PointF(
+                                onRing.X - unitY * RadialLabelOffset,
+                                onRing.Y + unitX * RadialLabelOffset));
+                        }
+
+                        g.DrawString(bearing.ToString("000", CultureInfo.InvariantCulture), font, labelBrush,
+                            label.X, label.Y, format);
+                    }
+                }
+            }
+            // The distance of each ring is written out along as many spokes as the menu asks for, each
             // The distance of each ring is written out along as many spokes as the menu asks for, each
             // spoke at its own bearing. With a small spacing the labels would print on top of each
             // other, so one that would land on a label already drawn is left out; the rings themselves
@@ -2167,7 +2246,6 @@ namespace Asr
                 if (target == null || target.Position == null) continue;
                 if (!showGround && target.OnGround) continue;
                 if (!AltitudeVisible(target.AltitudeFt)) continue;
-
 
                 PointF at = Project(target.Position);
                 if (at.IsEmpty) continue;
@@ -2833,6 +2911,82 @@ namespace Asr
         /// Where one compass letter sits: out along its own direction from the middle of the window,
         /// stopping just inside the edge so the letter itself stays in view whatever the view is doing.
         /// </summary>
+        /// <summary>
+        /// How far the farthest corner of the window is from a point, in pixels. Anything whose radius is
+        /// beyond that cannot touch the view, so it need not be drawn at all.
+        /// </summary>
+        internal float FarthestVisiblePixels(PointF from)
+        {
+            float dx = Math.Max(Math.Abs(from.X), Math.Abs(Width - from.X));
+            float dy = Math.Max(Math.Abs(from.Y), Math.Abs(Height - from.Y));
+
+            return (float)Math.Sqrt(dx * dx + dy * dy) + 4f;
+        }
+
+        /// <summary>
+        /// Where a radial's bearing is written: the point asked for, pulled back inside the window by the
+        /// label margin so it always shows, whatever the ring's reach.
+        /// </summary>
+        internal PointF RadialLabelPoint(PointF wanted)
+        {
+            float margin = RadialLabelMargin;
+            float maxX = Math.Max(margin, Width - margin);
+            float maxY = Math.Max(margin, Height - margin);
+
+            return new PointF(
+                Math.Min(Math.Max(wanted.X, margin), maxX),
+                Math.Min(Math.Max(wanted.Y, margin), maxY));
+        }
+
+        /// <summary>
+        /// The point of the segment from <paramref name="from"/> towards <paramref name="to"/> where it meets
+        /// the window edge (inset by the label margin). A binary search, so the answer lands on the edge itself
+        /// rather than a step away from it: the bearing numbers are written right there.
+        /// </summary>
+        internal PointF RadialPointInsideWindow(PointF from, PointF to)
+        {
+            return RadialPointInsideWindow(from, to, RadialLabelMargin);
+        }
+
+        /// <summary>The same, with a margin of your own: 0 puts the point on the very edge.</summary>
+        internal PointF RadialPointInsideWindow(PointF from, PointF to, float margin)
+        {
+            float maxX = Math.Max(margin, Width - margin);
+            float maxY = Math.Max(margin, Height - margin);
+            bool inside = to.X >= margin && to.X <= maxX && to.Y >= margin && to.Y <= maxY;
+            if (inside) return to;
+
+            float low = 0f;
+            float high = 1f;
+
+            for (int step = 0; step < 24; step++)
+            {
+                float t = (low + high) * 0.5f;
+                float x = from.X + (to.X - from.X) * t;
+                float y = from.Y + (to.Y - from.Y) * t;
+
+                bool fits = x >= margin && x <= maxX && y >= margin && y <= maxY;
+                if (fits) low = t;
+                else high = t;
+            }
+
+            return new PointF(from.X + (to.X - from.X) * low, from.Y + (to.Y - from.Y) * low);
+        }
+        /// <summary>How far inside the window edge the bearing labels are kept, in pixels.</summary>
+        internal const float RadialLabelMargin = 16f;
+
+        /// <summary>How far beside the line its bearing is written, in pixels.</summary>
+        internal const float RadialLabelOffset = 9f;
+        /// <summary>
+        /// Where the segment from <paramref name="from"/> towards <paramref name="to"/> meets the very edge of
+        /// the window. The radial lines use it: when the rings are not all on screen they run right out to the
+        /// edge instead of stopping at the last ring that happens to fit.
+        /// </summary>
+        internal PointF RadialPointAtEdge(PointF from, PointF to)
+        {
+            return RadialPointInsideWindow(from, to, 0f);
+        }
+
         internal PointF CompassLetterCentre(double bearing, SizeF textSize)
         {
             var middle = new PointF(Width / 2f, Height / 2f);
@@ -2909,5 +3063,4 @@ namespace Asr
         }
     }
 }
-
 

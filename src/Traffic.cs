@@ -58,8 +58,6 @@ namespace Asr
         /// <summary>Another controller is handing this flight to a sector I work: flash it.</summary>
         public bool HandoffIn;
 
-
-
         // The live vatSys objects, kept so a click on the chart can act on the aircraft: the menu, the
         // selection and the remark editor are all vatSys' own. They are only ever touched on the UI
         // thread, from a mouse click.
@@ -356,8 +354,6 @@ namespace Asr
             return false;
         }
 
-
-
         /// <summary>Changes one target's remark, right after the user edited it.</summary>
         internal static void SetRemark(string key, string text)
         {
@@ -449,3 +445,4 @@ namespace Asr
         }
     }
 }
+

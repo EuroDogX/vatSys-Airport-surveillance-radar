@@ -239,7 +239,6 @@ namespace Asr
                     // so it comes up where its own tool windows do.
                     if (StartWithVatSysSetting()) StartOpenAfterMainWindow();
 
-
                 }
                 catch (Exception ex)
                 {
@@ -495,6 +494,7 @@ namespace Asr
         private ToolStripMenuItem ringsLabelCountItem;
         private ToolStripMenuItem ringsNumberEveryItem;
         private ToolStripMenuItem ringsLabelRotateItem;
+        private ToolStripMenuItem radialItem;
 
         // Every value in the menu, each with its own box; they are created once and reused.
         private readonly List<MenuField> menuFields = new List<MenuField>();
@@ -707,6 +707,17 @@ namespace Asr
                     SetRingSpacing(value);
                 });
 
+            radialItem = AddField(null, "Radial lines (0 = off, max 12)", 60,
+                delegate { return diagram.RadialCount.ToString(CultureInfo.InvariantCulture); },
+                delegate(string typed)
+                {
+                    double value;
+                    if (!NumberInRange(typed, 0, RunwayDiagram.MaximumRadialCount, 1, out value)) return;
+
+                    diagram.RadialCount = (int)value;
+                    Repaint();
+                });
+
             ringsLabelRotateItem = AddField(null, "Labels rotate (deg)", 60,
                 delegate { return ValuePrompt.Format(diagram.RingLabelOffset, "0.#"); },
                 delegate(string text)
@@ -749,6 +760,7 @@ namespace Asr
             AddFieldTo(ringsRoot.DropDownItems, FieldFor("Label count (0 = off, max 8)"));
             AddFieldTo(ringsRoot.DropDownItems, FieldFor("Number every (rings)"));
             AddFieldTo(ringsRoot.DropDownItems, FieldFor("Labels rotate (deg)"));
+            AddFieldTo(ringsRoot.DropDownItems, FieldFor("Radial lines (0 = off, max 12)"));
 
             fieldsRoot = new ToolStripMenuItem("Label Fields");
             foreach (RunwayDiagram.LabelField field in RunwayDiagram.AllLabelFields())
@@ -845,8 +857,6 @@ namespace Asr
             compassItem = new ToolStripMenuItem("Compass");
             compassItem.CheckOnClick = false;
             compassItem.Click += delegate { ToggleCompass(); };
-
-
 
             startWithVatSysItem = new ToolStripMenuItem("Start with vatSys");
             startWithVatSysItem.Click += delegate { ToggleStartWithVatSys(); };
@@ -1015,7 +1025,6 @@ namespace Asr
 
         /// <summary>The range rings, on or off.</summary>
 
-
         /// <summary>Whether the window opens a few seconds after vatSys has started.</summary>
         internal bool StartWithVatSys
         {
@@ -1089,7 +1098,6 @@ namespace Asr
         {
             BuildAirportItems();
 
-
             foreach (ToolStripItem item in airportRoot.DropDownItems)
             {
                 var entry = item as ToolStripMenuItem;
@@ -1108,7 +1116,6 @@ namespace Asr
             reminderItem.Checked = diagram.ReminderLine;
 
             ringsShowItem.Checked = diagram.RingsVisible;
-
 
             foreach (ToolStripItem item in fieldsRoot.DropDownItems)
             {
@@ -1157,7 +1164,6 @@ namespace Asr
             groundItem.Checked = diagram.ShowGround;
             compassItem.Checked = diagram.ShowCompass;
 
-
             startWithVatSysItem.Checked = startWithVatSys;
             alwaysOnTopItem.Checked = alwaysOnTop;
 
@@ -1170,7 +1176,6 @@ namespace Asr
                         + (diagram.Palette.IsOverridden(pair.Key) ? "  *" : string.Empty);
                 }
             }
-
 
             // Every box shows the value in force, and every hosted control sits on the menu's colour.
             FillFields();
@@ -1618,8 +1623,6 @@ namespace Asr
         /// <summary>Open the window after vatSys has started; settings.json holds the answer.</summary>
         private bool startWithVatSys = true;
 
-
-
         /// <summary>Always on top: on or off. Read by the poll, so the self test can drive it.</summary>
         internal bool AlwaysOnTop
         {
@@ -1630,7 +1633,6 @@ namespace Asr
         private void ToggleAlwaysOnTop()
         {
             alwaysOnTop = !alwaysOnTop;
-
 
             startWithVatSysItem.Checked = startWithVatSys;
             alwaysOnTopItem.Checked = alwaysOnTop;
@@ -1890,9 +1892,6 @@ namespace Asr
                 if (AsrPlugin.LoadSettings().TryGetValue("openonstart", out startWith))
                     startWithVatSys = startWith != "0";
 
-
-
-
                     Repaint();
             }
             catch (Exception ex)
@@ -1979,6 +1978,7 @@ namespace Asr
             values["rings"] = diagram.RingsVisible ? "1" : "0";
             values["ringspacing"] = diagram.RingIntervalKm.ToString("0.##", CultureInfo.InvariantCulture);
             values["ringcount"] = diagram.RingCount.ToString(CultureInfo.InvariantCulture);
+            values["radials"] = diagram.RadialCount.ToString(CultureInfo.InvariantCulture);
             values["ringlabels"] = diagram.RingLabelCount.ToString(CultureInfo.InvariantCulture);
             values["ringoffset"] = diagram.RingLabelOffset.ToString("0.#", CultureInfo.InvariantCulture);
             values["ringnumberevery"] = diagram.RingNumberEvery.ToString(CultureInfo.InvariantCulture);
@@ -1996,8 +1996,6 @@ namespace Asr
             values["compass"] = diagram.ShowCompass ? "1" : "0";
             values["ontop"] = alwaysOnTop ? "1" : "0";
             values["openonstart"] = startWithVatSys ? "1" : "0";
-
-
 
             values["hideabove"] = diagram.HideAboveFt.ToString("0", CultureInfo.InvariantCulture);
             values["hidebelow"] = diagram.HideBelowFt.ToString("0", CultureInfo.InvariantCulture);
@@ -2054,6 +2052,7 @@ namespace Asr
             if (TryNumber(saved, "ringspacing", out number)) diagram.RingIntervalKm = number;
             if (TryWhole(saved, "ringcount", out whole)) diagram.RingCount = whole;
             if (TryWhole(saved, "ringlabels", out whole)) diagram.RingLabelCount = whole;
+            if (TryWhole(saved, "radials", out whole)) diagram.RadialCount = whole;
             if (TryNumber(saved, "ringoffset", out number)) diagram.RingLabelOffset = number;
             if (TryWhole(saved, "ringnumberevery", out whole)) diagram.RingNumberEvery = whole;
 
@@ -2070,8 +2069,6 @@ namespace Asr
             if (saved.TryGetValue("compass", out text)) diagram.ShowCompass = text != "0";
             if (saved.TryGetValue("ontop", out text)) alwaysOnTop = text != "0";
             if (saved.TryGetValue("openonstart", out text)) startWithVatSys = text != "0";
-
-
 
             if (TryNumber(saved, "hideabove", out number)) diagram.HideAboveFt = number;
             if (TryNumber(saved, "hidebelow", out number)) diagram.HideBelowFt = number;
