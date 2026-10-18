@@ -111,6 +111,10 @@ The window opens at **360×220** with a **200×80** minimum (anything smaller wo
 
 ### Colours
 
+The built-in palette is fixed and independent of the profile: background `#141414`, runway `#FFFFFF`, extension line `#808080`, marks `#333434`, reminder `#AE0404`, range rings `#545556`, ring numbers `#333434`, compass `#FFFFFF`, centre `#FFFFFF`, runway numbers `#A3A2A2`, other `#969696`, arrivals `#FAEF3B`, locals `#00B4FF`, round trips `#22B14C`, no plan `#FF9C37`, unrelated `#969696`. Only a colour changed in the menu overrides it; `Reset to profile` clears those overrides and comes back to this palette.
+
+
+
 | Colour | Meaning |
 | --- | --- |
 | `Traffic (departing here)` | ADEP is this airport |
@@ -136,14 +140,17 @@ The rest cover the background, runway, extension line, extension marks, reminder
 
 | Setting | Default |
 | --- | --- |
-| Range | **20 km** |
-| View | north up, no rotation |
-| Extensions | 10 km; a mark every **2 km**; mark distances on, one number per mark |
+| Range | **15 km** (zoom range 0.25–100 NM) |
+| View | north up, no rotation (negative entries wrap: -20 → 340) |
+| Extensions | **50 km**; a mark every **2 km**; mark distances on, one number per mark |
 | Reminder line | on, **4 km**, **15 px** |
-| Range rings | **off**; spacing **10 km**, **20** of them, **no labels**, first spoke at 135° |
+| Range rings | **off**; spacing **10 km**, **20** of them, **1 spoke**, first spoke at 135° |
+| Radial lines | **off** (0) |
 | Leader line / history | 1.0 min / **5** dots |
-| Labels | all seven cells on; all four per-kind switches on |
-| Traffic / ground / compass / always on top | on |
+| Labels | all seven cells on; distance only for **arrivals / locals**, runway designators for **departures / arrivals / locals** |
+| Traffic / ground / compass | traffic **on**, ground **off**, compass **off** |
+| Always on top / Start with vatSys | **off** / **on** |
+| Airport / Rotate follow RS SMR | **on** / **on** when the API is there |
 | Altitude filters | off (both boxes empty) |
 
 Units: extensions, reminder line, mark interval and ring spacing in **kilometres**; leader line in **minutes**; rotation and spoke angles in **degrees**; altitude filters in **feet**; range in **nautical miles**.
@@ -205,6 +212,8 @@ generated\                   pictures rendered by the self test (not committed)
 - Airport data comes from the profile's `Airspace.xml`; an airport without runway coordinates cannot be drawn.
 - Flight plans are looked up **by callsign** rather than taken from `RadarTrack.CoupledFDR`, so "no plan" means a genuine miss.
 - The window's position and size are vatSys's business; the plug-in does not save them.
+
+
 
 
 

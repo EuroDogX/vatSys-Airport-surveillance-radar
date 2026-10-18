@@ -2031,9 +2031,10 @@ class AirportSurveillanceRadarSelfTest
                 Check("ADEP 和 ADES 都不是本场就是灰色",
                     diagram.BaseTrafficColour(inbound).ToArgb() == diagram.UnrelatedTrafficColour.ToArgb(),
                     diagram.BaseTrafficColour(inbound).ToString());
-                Check("灰色和其它几种都不一样",
-                    diagram.UnrelatedTrafficColour.ToArgb() != diagram.TrafficColour.ToArgb()
-                    && diagram.UnrelatedTrafficColour.ToArgb() != diagram.LocalTrafficColour.ToArgb()
+                // The default palette gives "other" and "not this airport" the same grey on purpose: both
+                // mean nothing to do with this airport.
+                Check("灰色与到达/本场/往返/无计划都不同（与 other 同为灰是默认如此）",
+                    diagram.UnrelatedTrafficColour.ToArgb() != diagram.LocalTrafficColour.ToArgb()
                     && diagram.UnrelatedTrafficColour.ToArgb() != diagram.ArrivalTrafficColour.ToArgb()
                     && diagram.UnrelatedTrafficColour.ToArgb() != diagram.RoundTripColour.ToArgb()
                     && diagram.UnrelatedTrafficColour.ToArgb() != diagram.NoPlanColour.ToArgb(),
@@ -3009,9 +3010,9 @@ class AirportSurveillanceRadarSelfTest
 
             Check("历史轨迹默认 5 点", diagram.HistoryDots == 5, diagram.HistoryDots.ToString(CultureInfo.InvariantCulture));
             Check("默认距离环是关的", !diagram.RingsVisible, null);
-            Check("距离环默认参数 10 公里 / 20 个 / 不显示刻度",
+            Check("距离环默认参数 10 公里 / 20 个 / 1 根辐条",
                 Math.Abs(diagram.RingIntervalKm - 10.0) < 1e-9 && diagram.RingCount == 20
-                && diagram.RingLabelCount == 0,
+                && diagram.RingLabelCount == 1,
                 diagram.RingIntervalKm + " km / " + diagram.RingCount + " / " + diagram.RingLabelCount);
             Check("延长线刻度默认每 2 公里一格",
                 Math.Abs(diagram.ExtensionMarkKm - 2.0) < 1e-9,
@@ -4120,7 +4121,7 @@ class AirportSurveillanceRadarSelfTest
                 diagram.MarkNumberEvery = 1;
 
                 // --- always on top, done with SetWindowPos rather than TopMost
-                Check("Always on top 默认打开", window.AlwaysOnTop, null);
+                Check("Always on top 默认关闭", !window.AlwaysOnTop, null);
                 Check("窗口从不使用 TopMost（它只是普通层级）", !window.TopMost, null);
                 Check("菜单里有 Always on top 开关",
                     MenuNamed(menu, "Always on top") != null
@@ -4128,10 +4129,10 @@ class AirportSurveillanceRadarSelfTest
                     MenuNamed(menu, "Always on top") == null ? "-" : MenuNamed(menu, "Always on top").Text);
 
                 type.GetMethod("ToggleAlwaysOnTop", Any).Invoke(window, null);
-                Check("关掉后就不轮询", !window.AlwaysOnTop, null);
+                Check("点一下就打开", window.AlwaysOnTop, null);
 
                 type.GetMethod("ToggleAlwaysOnTop", Any).Invoke(window, null);
-                Check("再点回来打开", window.AlwaysOnTop, null);
+                Check("再点一下关掉", !window.AlwaysOnTop, null);
 
                 var topTimer = (Timer)type.GetField("alwaysOnTopTimer", Any).GetValue(window);
                 Check("轮询间隔是 200 ms", topTimer != null && topTimer.Interval == 200,
@@ -4471,17 +4472,17 @@ class AirportSurveillanceRadarSelfTest
                 Check("菜单里有罗盘开关",
                     compassToggle != null && compassToggle.Text == "Compass",
                     compassToggle == null ? "not a menu item" : compassToggle.Text);
-                Check("罗盘默认打开", diagram.ShowCompass && compassToggle.Checked, null);
+                Check("罗盘默认关闭", !diagram.ShowCompass && !compassToggle.Checked, null);
 
                 type.GetMethod("ToggleCompass", Any).Invoke(window, null);
-                Check("点一下就关掉罗盘", !diagram.ShowCompass, null);
+                Check("点一下就打开罗盘", diagram.ShowCompass, null);
 
                 type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
-                Check("开关的勾跟着状态走", !compassToggle.Checked, null);
-                Check("关掉只影响当前这次运行", !diagram.ShowCompass, null);
+                Check("开关的勾跟着状态走", compassToggle.Checked, null);
+                Check("打开只影响当前这次运行", diagram.ShowCompass, null);
 
                 type.GetMethod("ToggleCompass", Any).Invoke(window, null);
-                Check("再点一下又打开", diagram.ShowCompass, null);
+                Check("再点一下又关掉", !diagram.ShowCompass, null);
 
                 // --- which label cells are shown
                 var fields = SubmenuNamed(menu, "Label Fields");
@@ -5113,6 +5114,8 @@ class AirportSurveillanceRadarSelfTest
         return inner.GetType().Name + ": " + inner.Message + "   @ " + kept;
     }
 }
+
+
 
 
 

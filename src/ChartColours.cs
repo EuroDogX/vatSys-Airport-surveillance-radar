@@ -54,6 +54,37 @@ namespace Asr
             TrafficUnrelated,
         };
 
+        /// <summary>
+        /// The colours the chart is meant to look like, whatever the profile's own palette says. They are the
+        /// defaults the menu starts from; an override wins, and only a name with no entry here falls back to
+        /// the profile's colour.
+        /// </summary>
+        private static readonly Dictionary<string, Color> builtIn = BuiltInTable();
+
+        private static Dictionary<string, Color> BuiltInTable()
+        {
+            var colours = new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase);
+
+            colours[Background] = Color.FromArgb(0x14, 0x14, 0x14);
+            colours[Runway] = Color.FromArgb(0xFF, 0xFF, 0xFF);
+            colours[ExtensionLine] = Color.FromArgb(0x80, 0x80, 0x80);
+            colours[ExtensionMark] = Color.FromArgb(0x33, 0x34, 0x34);
+            colours[Threshold4Km] = Color.FromArgb(0xAE, 0x04, 0x04);
+            colours[DistanceRing] = Color.FromArgb(0x54, 0x55, 0x56);
+            colours[RingNumber] = Color.FromArgb(0x33, 0x34, 0x34);
+            colours[Compass] = Color.FromArgb(0xFF, 0xFF, 0xFF);
+            colours[CentreMarker] = Color.FromArgb(0xFF, 0xFF, 0xFF);
+            colours[RunwayNumber] = Color.FromArgb(0xA3, 0xA2, 0xA2);
+            colours[Traffic] = Color.FromArgb(0x96, 0x96, 0x96);
+            colours[TrafficArrival] = Color.FromArgb(0xFA, 0xEF, 0x3B);
+            colours[TrafficLocal] = Color.FromArgb(0x00, 0xB4, 0xFF);
+            colours[TrafficRoundTrip] = Color.FromArgb(0x22, 0xB1, 0x4C);
+            colours[TrafficNoPlan] = Color.FromArgb(0xFF, 0x9C, 0x37);
+            colours[TrafficUnrelated] = Color.FromArgb(0x96, 0x96, 0x96);
+
+            return colours;
+        }
+
         /// <summary>The name the menu shows for one element.</summary>
         internal static string Label(string name)
         {
@@ -140,6 +171,13 @@ namespace Asr
             Color colour;
 
             if (chosen.TryGetValue(name, out colour))
+            {
+                effective[name] = colour;
+                return;
+            }
+
+            // The chart has its own look; the profile is only a fallback for a name without one.
+            if (builtIn.TryGetValue(name, out colour))
             {
                 effective[name] = colour;
                 return;
@@ -447,4 +485,5 @@ namespace Asr
         }
     }
 }
+
 

@@ -2134,50 +2134,57 @@ namespace Asr
         private void ApplyDefaultSettings()
         {
             // --- the extension line, its marks, and the reminder line
-            diagram.ExtensionKm = DefaultExtensionKm;
+            diagram.ExtensionKm = DefaultExtensionKm;                 // 50 km
             diagram.ExtensionMarksVisible = true;
-            diagram.ExtensionMarkKm = DefaultMarkIntervalKm;
+            diagram.ExtensionMarkKm = DefaultMarkIntervalKm;          // 2 km
             diagram.ExtensionMarkLabels = true;
             diagram.MarkNumberEvery = 1;
 
             diagram.ReminderLine = true;
-            diagram.ReminderKm = DefaultReminderKm;
-            diagram.ReminderLengthPixels = DefaultReminderLengthPixels;
+            diagram.ReminderKm = DefaultReminderKm;                   // 4 km
+            diagram.ReminderLengthPixels = DefaultReminderLengthPixels;   // 15 px
 
             // --- the rings: off, and set up for the moment they are switched on
             diagram.RingsVisible = false;
-            diagram.RingIntervalKm = DefaultRingSpacingKm;
-            diagram.RingCount = DefaultRingCount;
-            diagram.RingLabelCount = 0;
+            diagram.RingIntervalKm = DefaultRingSpacingKm;            // 10 km
+            diagram.RingCount = DefaultRingCount;                     // 20
+            diagram.RingLabelCount = DefaultRingLabelCount;           // 1 spoke
             diagram.RingLabelOffset = 135.0;
             diagram.RingNumberEvery = 1;
+            diagram.RadialCount = 0;
 
             // --- the rest
             diagram.VectorMinutes = 1.0;
-            diagram.HistoryDots = DefaultHistoryDots;
+            diagram.HistoryDots = DefaultHistoryDots;                 // 5
             diagram.SetRange(RunwayDiagram.KilometresToNm(DefaultRangeKm));
             diagram.RotationDegrees = 0.0;
             diagram.SetLabelFieldMask("1111111");
-            foreach (RunwayDiagram.TrafficKind kind in RunwayDiagram.AllTrafficKinds())
-            {
-                diagram.SetShowsDistance(kind, true);
-                diagram.SetShowsRunway(kind, true);
-            }
+
+            // Distance: arrivals and locals only. Runway designators: everything but "other".
+            diagram.DistanceKindMask = DefaultDistanceKinds;
+            diagram.RunwayKindMask = DefaultRunwayKinds;
+
             diagram.ShowTraffic = true;
-            diagram.ShowGround = true;
-            diagram.ShowCompass = true;
+            diagram.ShowGround = false;
+            diagram.ShowCompass = false;
             diagram.HideAboveFt = 0;
             diagram.HideBelowFt = 0;
 
-            alwaysOnTop = true;
+            followSmr = true;
+            followRs = true;
+            alwaysOnTop = false;
+            startWithVatSys = true;
         }
         // The defaults this build always starts with.
-        internal const double DefaultExtensionKm = 10.0;
+        internal const double DefaultExtensionKm = 50.0;
         internal const double DefaultMarkIntervalKm = 2.0;
         internal const double DefaultReminderKm = 4.0;
         internal const double DefaultReminderLengthPixels = 15.0;
         internal const double DefaultRingSpacingKm = 10.0;
         internal const int DefaultRingCount = 20;
+        internal const int DefaultRingLabelCount = 1;
+        internal const int DefaultDistanceKinds = 6;      // arrivals + locals
+        internal const int DefaultRunwayKinds = 7;        // departures, arrivals, locals
         internal const int DefaultHistoryDots = 5;
         internal const double DefaultRangeKm = 15.0;
 
@@ -2463,5 +2470,7 @@ namespace Asr
         }
     }
 }
+
+
 
 
