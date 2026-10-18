@@ -1,4 +1,4 @@
-# Airport Surveillance Radar (ASR)
+﻿# Airport Surveillance Radar (ASR)
 
 vatSys 插件：把所选机场的跑道画成一张雷达图 —— 跑道、中线延长线、刻度与数字、Reminder line、距离环、罗盘方位，以及带三行标牌和轨迹的机组。
 
@@ -58,6 +58,7 @@ dist\      构建产物（AirportSurveillanceRadar.dll / .pdb）
 
 ```
 Airport                    ▸   机场列表（当前机场打勾）
+Airport follow RS SMR          机场跟随 Radar Switcher 当前的 SMR 窗口
 ──────────────────────────────
 Extension Line             ▸   Length (km) / Marks / Mark interval (km) / Mark distances /
                                Number every (marks) / ─── / Reminder line /
@@ -73,19 +74,21 @@ Colours                    ▸   16 项颜色，每项一个 #RRGGBB 输入框�
 ──────────────────────────────
 Leader line (min)       [ 1.0 ]
 History trails          [ 5   ]
-Rotate (deg)            [ 0.0 ]
+Rotate (deg)            [ 0 ]    输入 -20 = 向左转 20°，归一化后显示 340
+Rotate follow RS SMR           旋转跟随 Radar Switcher 的旋转角（有 API 时默认勾选）
 Parallel to Screen         ▸   North Up / North Right / North Down / North Left
 ──────────────────────────────
 Traffic / Ground / Compass / Altitude filter ▸ (Above ft / Below ft) / Always on top
 ──────────────────────────────
 Save settings
+Reset to profile                颜色与其余设置都按插件目录下的 settings.json 重读一次（不写盘）
 ```
 
 操作：
 
 | 操作 | 效果 |
 | --- | --- |
-| 滚轮 | 以**屏幕中心**为中心缩放（0.25–100 NM），不会跳回机场 |
+| 滚轮 | 以**屏幕中心**为中心缩放，范围夹在 **0.25–100 NM**（与窗口大小无关），不会跳回机场 |
 | 拖动 | 平移；双击空白处 | 回到机场中心（标牌上的双击是拖标牌） |
 | 拖动标牌 | 挪动某个机组的三行标牌，带引线 |
 | 选机场 | 视图自动框住该机场的跑道群 |
@@ -96,6 +99,7 @@ Save settings
 
 ## 3. 画的是什么
 
+- **大视距**（50–100 NM）下跑道本身可能不足 1 px，此时只省略跑道白线；**延长线、刻度、数字与 Reminder line 仍然照画**，不会整片空白。
 - **跑道**：从 `Airspace.xml` 读出两端的坐标，用坐标算方位（**不用跑道编号**，编号只作为文字标注画在跑道头外侧）。多跑道机场的中心点取**各条跑道中点的长度加权平均**（`Airspace.xml` 里机场自身的坐标落在主跑道上，不能当中心）。
 - **延长线**：从两端沿中线向外画，长度可设（km）；线上每 n 公里一个垂直刻度，可标注距离数字，`Number every (marks)` 控制隔几个刻度写一次。
 - **Reminder line**：在离跑道头指定距离（默认 4 km）处画一小段横向线，长度以像素计（默认 15 px）。
@@ -166,16 +170,28 @@ Save settings
 - 与距离环一样，**有圈数就画到最后一个环**（自动模式才按窗口裁），并且完全在窗口外的环不绘制（高倍缩放拖动不卡）；
 - 条数会随 `Save settings` 写入 `settings.json` 的 `radials`。
 
-## 5. 自测
+## 5. Radar Switcher 联动
+
+装了 [Radar Switcher](https://github.com/) 1.6.7+ 时（可不装，不装时下面两项**变灰且不打勾**）：
+
+| 菜单项 | 位置 | 作用 | 默认 |
+| --- | --- | --- | --- |
+| `Airport follow RS SMR` | 第一级，`Airport` 下 | 当前是 SMR 窗口时，图表自动切到它的机场（窗口名即 ICAO，如 `SMR ZSPD`）| 开 |
+| `Rotate follow RS SMR` | 第一级，`Rotate (deg)` 下 | 图表旋转角跟随 Radar Switcher 当前画面的旋转角 | 有 API 时勾选 |
+
+- 读取方式：反射 `RadarSwitcher.RadarSwitcherApi` 的 `IsSurface` / `ActiveWindowName` / `ActiveRotationDegrees`，并订阅 `Changed`（切换与转动都会触发），另有 **200 ms** 轮询兜底；
+- 雷达画面（非 SMR）下**不会改动机场**；旋转只在 SMR 画面时跟随 —— 从 SMR 切回雷达画面时，图表**保留切走那一刻的角度**，不会跳回北朝上；
+- 两个开关存在 `settings.json` 的 `followsmr` / `followrs`。
+## 6. 自测
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1          # 用已有构建
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # 先重新编译
 ```
 
-**575 项检查**，覆盖：坐标/方位/投影与北朝上的几何、跑道中心点、延长线与刻度、Reminder line、距离环与辐条、标牌排布与重叠、按机组类型的距离/跑道开关、颜色分色、菜单结构与勾选状态、`settings.json` 读写与旧文件迁移、以及若干真实渲染的像素级检查。README 用的是 `selftest\preview\preview-readme.png`（一张真实窗口截图）；自测渲染出的过程图都写到 `selftest\generated\`。
+**588 项检查**，覆盖：坐标/方位/投影与北朝上的几何、跑道中心点、延长线与刻度、Reminder line、距离环与辐条、标牌排布与重叠、按机组类型的距离/跑道开关、颜色分色、菜单结构与勾选状态、`settings.json` 读写与旧文件迁移、以及若干真实渲染的像素级检查。README 用的是 `selftest\preview\preview-readme.png`（一张真实窗口截图）；自测渲染出的过程图都写到 `selftest\generated\`。
 
-## 6. 目录结构
+## 7. 目录结构
 
 ```
 src\                        插件源码（C# 5，无第三方依赖）
@@ -193,11 +209,14 @@ preview\preview-readme.png   README 里的预览图（真实窗口截图）
 generated\                   自测渲染出的过程图（不进仓库）
 ```
 
-## 7. 已知限制
+## 8. 已知限制
 
 - 机场数据来自当前 profile 的 `Airspace.xml`，没有跑道坐标的机场画不出来。
 - 飞行计划按**呼号**查（不用 `RadarTrack.CoupledFDR` 的耦合结果），查不到才算"无计划"。
 - 窗口位置/大小由 vatSys 的窗口管理决定，插件本身不保存。
+
+
+
 
 
 

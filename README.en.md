@@ -1,4 +1,4 @@
-# Airport Surveillance Radar (ASR)
+﻿# Airport Surveillance Radar (ASR)
 
 A vatSys plug-in that draws one airport's runways as a radar-style chart: the runways, the centreline extensions with their marks and distances, a reminder line, range rings, compass letters, and the traffic around the field with three-line labels and history trails.
 
@@ -58,6 +58,7 @@ The window *is* the chart, and everything is driven from its right-click menu:
 
 ```
 Airport                    ▸   the airport list (the current one is ticked)
+Airport follow RS SMR          the chart follows the airport of Radar Switcher's SMR window
 ──────────────────────────────
 Extension Line             ▸   Length (km) / Marks / Mark interval (km) / Mark distances /
                                Number every (marks) / ─── / Reminder line /
@@ -69,16 +70,18 @@ Label Fields               ▸   Callsign / Runway / Type / Wake / Altitude / Sp
                                ───
                                Show distance ▸   Departures / Arrivals / Local / Other
                                Show runway   ▸   Departures / Arrivals / Local / Other
-Colours                    ▸   16 colours, each with a #RRGGBB box (empty = the profile's colour)
+Colours                    ▸   16 colours, each with its own #RRGGBB box (empty = the profile colour)
 ──────────────────────────────
 Leader line (min)       [ 1.0 ]
 History trails          [ 5   ]
-Rotate (deg)            [ 0.0 ]
+Rotate (deg)            [ 0 ]    -20 turns the chart left by 20° and is shown as 340
+Rotate follow RS SMR           the rotation follows Radar Switcher (ticked when the API is there)
 Parallel to Screen         ▸   North Up / North Right / North Down / North Left
 ──────────────────────────────
 Traffic / Ground / Compass / Altitude filter ▸ (Above ft / Below ft) / Always on top
 ──────────────────────────────
 Save settings
+Reset to profile                colours and settings are re-read from settings.json (nothing written)
 ```
 
 Mouse and keyboard:
@@ -96,6 +99,7 @@ The window opens at **360×220** with a **200×80** minimum (anything smaller wo
 
 ## 3. What is drawn
 
+- **Wide ranges** (50–100 NM): the strip itself can be under a pixel and is then left out, but the **extensions, marks, numbers and the reminder line are still drawn** — the chart never goes blank.
 - **Runways** come from `Airspace.xml`: both threshold coordinates, with the heading *computed from the coordinates* (never from the designator, which is only printed outside the threshold). The centre of a multi-runway airport is the length-weighted average of the runway midpoints — the airport's own position in that dataset sits on the primary runway and cannot be used.
 - **Extensions**: along both centrelines, length in km, with a perpendicular mark every *n* km, optional distance numbers, and `Number every (marks)` to thin them out.
 - **Reminder line**: a short bar at a set distance from the threshold (default 4 km), its length in pixels (default 15 px).
@@ -157,16 +161,28 @@ Bearing lines radiate from the middle of the runway system; they need the range 
 - each line carries its **bearing** (`000/045/090` …) at the far end: on the ring when it is on screen, pushed inwards along the line when it is not, and nudged 9 px to the right of the line so the numbers never pile up in a corner;
 - like the rings, every ring up to the last one is produced when a count is set (auto stops at the edge of the view), and rings entirely outside the window are not drawn at all (so panning stays smooth at high zoom);
 - the count is saved in `settings.json` as `radials` by `Save settings`.
-## 5. Self test
+## 5. Radar Switcher integration
+
+With [Radar Switcher](https://github.com/) 1.6.7+ installed (it is optional: without it both switches are **greyed out and unticked**):
+
+| Menu item | Where | What it does | Default |
+| --- | --- | --- | --- |
+| `Airport follow RS SMR` | top level, under `Airport` | while an SMR window is showing, the chart switches to its airport (the window name is the ICAO, e.g. `SMR ZSPD`) | on |
+| `Rotate follow RS SMR` | top level, under `Rotate (deg)` | the chart rotation follows Radar Switcher's | ticked when the API is there |
+
+- Read by reflection from `RadarSwitcher.RadarSwitcherApi`: `IsSurface` / `ActiveWindowName` / `ActiveRotationDegrees`, plus the `Changed` event (fires on both a window switch and a rotation), with a **200 ms** poll as a backstop;
+- a radar picture never changes the airport; the rotation is only followed while the picture is SMR, so leaving it for a radar picture **keeps the angle the chart had** instead of snapping back to north up;
+- both switches live in `settings.json` as `followsmr` / `followrs`.
+## 6. Self test
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1          # test the current build
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # rebuild first
 ```
 
-**575 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring, extensions and marks, the reminder line, rings and spokes, label layout and overlap, the per-kind distance/runway switches, traffic colouring, menu structure and tick states, `settings.json` round trips and the migration of the older files, plus a few pixel-level checks on real renders. The README picture is `selftest\preview\preview-readme.png` (a real window screenshot); the pictures the self test renders go to `selftest\generated\`.
+**588 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring, extensions and marks, the reminder line, rings and spokes, label layout and overlap, the per-kind distance/runway switches, traffic colouring, menu structure and tick states, `settings.json` round trips and the migration of the older files, plus a few pixel-level checks on real renders. The README picture is `selftest\preview\preview-readme.png` (a real window screenshot); the pictures the self test renders go to `selftest\generated\`.
 
-## 6. Layout
+## 7. Layout
 
 ```
 src\                        the plug-in (C# 5, no third-party dependencies)
@@ -184,11 +200,18 @@ preview\preview-readme.png   the picture above: a real window screenshot
 generated\                   pictures rendered by the self test (not committed)
 ```
 
-## 7. Known limits
+## 8. Known limits
 
 - Airport data comes from the profile's `Airspace.xml`; an airport without runway coordinates cannot be drawn.
 - Flight plans are looked up **by callsign** rather than taken from `RadarTrack.CoupledFDR`, so "no plan" means a genuine miss.
 - The window's position and size are vatSys's business; the plug-in does not save them.
+
+
+
+
+
+
+
 
 
 

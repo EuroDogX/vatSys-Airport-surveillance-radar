@@ -1476,7 +1476,7 @@ namespace Asr
             panX = 0;
             panY = 0;
 
-            rangeNm = Math.Max(0.05, Math.Min(500, nm));
+            rangeNm = ClampRange(nm);
             ApplyRangeToScale();
 
             OnViewChanged();
@@ -1550,7 +1550,7 @@ namespace Asr
             // Where the anchor sits on the chart right now, in nautical miles from the centre.
             PointF chart = ChartOffsetNm(anchor);
 
-            rangeNm = Math.Max(0.05, Math.Min(500, nm));
+            rangeNm = ClampRange(nm);
             ApplyRangeToScale();
 
             // Put that same chart point back under the anchor at the new scale.
@@ -1591,6 +1591,21 @@ namespace Asr
         /// The ranges the wheel steps through. One notch is always one entry on this ladder, so the
         /// zoom is predictable instead of drifting with the current range.
         /// </summary>
+        /// <summary>Closest the chart zooms in, in nautical miles from the centre.</summary>
+        internal const double SmallestRangeNm = 0.25;
+
+        /// <summary>Farthest the chart zooms out, in nautical miles from the centre.</summary>
+        internal const double LargestRangeNm = 100.0;
+
+        /// <summary>The range a zoom request actually lands on: never closer, never farther than the limits.</summary>
+        internal static double ClampRange(double nm)
+        {
+            if (nm <= SmallestRangeNm) return SmallestRangeNm;
+            if (nm >= LargestRangeNm) return LargestRangeNm;
+
+            return nm;
+        }
+
         internal static readonly double[] ZoomSteps = new double[]
         {
             0.25, 0.5, 0.75, 1, 1.5, 2, 3, 5, 7.5, 10, 15, 20, 30, 50, 75, 100
@@ -2015,31 +2030,34 @@ namespace Asr
             float dx = second.X - first.X;
             float dy = second.Y - first.Y;
             double lengthPixels = Math.Sqrt(dx * dx + dy * dy);
-            if (lengthPixels < 1) return;
-
-            float angle = (float)(Math.Atan2(dy, dx) * 180.0 / Math.PI);
 
             // --- the runway itself: a thin bright white line, the same weight however far the chart is
-            // zoomed in — the runway is a reference line here, not a plan view.
-            GraphicsState state = g.Save();
-            try
+            // zoomed in — the runway is a reference line here, not a plan view. When the strip is under a
+            // pixel long it is not drawn, but its extensions and marks still are: at a wide range they are
+            // all that is left of the airport, and dropping them made the chart look empty.
+            if (lengthPixels >= 1.0)
             {
-                g.TranslateTransform(first.X, first.Y);
-                g.RotateTransform(angle);
+                float angle = (float)(Math.Atan2(dy, dx) * 180.0 / Math.PI);
 
-                using (var line = new Pen(runwayFill, RunwayLinePixels))
+                GraphicsState state = g.Save();
+                try
                 {
-                    line.StartCap = LineCap.Flat;
-                    line.EndCap = LineCap.Flat;
+                    g.TranslateTransform(first.X, first.Y);
+                    g.RotateTransform(angle);
 
-                    g.DrawLine(line, 0f, 0f, (float)lengthPixels, 0f);
+                    using (var line = new Pen(runwayFill, RunwayLinePixels))
+                    {
+                        line.StartCap = LineCap.Flat;
+                        line.EndCap = LineCap.Flat;
+
+                        g.DrawLine(line, 0f, 0f, (float)lengthPixels, 0f);
+                    }
+                }
+                finally
+                {
+                    g.Restore(state);
                 }
             }
-            finally
-            {
-                g.Restore(state);
-            }
-
             // --- extensions of the centreline past both thresholds: plain grey, solid, so they read as
             // a reference line rather than as part of the runway.
             using (var extensionPen = new Pen(extension, 1f))

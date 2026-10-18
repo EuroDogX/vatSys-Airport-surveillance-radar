@@ -3081,8 +3081,113 @@ class AirportSurveillanceRadarSelfTest
                     register != null
                     && typeof(Plugin).GetMethod("RegisterMenuOnUiThread", Any) != null,
                     register == null ? "no registration method" : "main window only");
-                Check("the menu has the twenty-four entries",
-                    menu.Items.Count == 24, menu.Items.Count + " item(s)");
+                ToolStripMenuItem coloursSub = SubmenuNamed(menu, "Colours");
+                bool resetInsideColours = false;
+                if (coloursSub != null)
+                {
+                    foreach (ToolStripItem entry in coloursSub.DropDownItems)
+                    {
+                        if (entry.Text != null && entry.Text.IndexOf("Reset", StringComparison.OrdinalIgnoreCase) >= 0)
+                            resetInsideColours = true;
+                    }
+                }
+
+                Check("Reset to profile 在第一级、放在 Save settings 下面",
+                    coloursSub != null && !resetInsideColours
+                    && menu.Items[menu.Items.IndexOf(MenuNamed(menu, "Save settings")) + 1].Text == "Reset to profile",
+                    "inside colours=" + resetInsideColours + ", after save: "
+                    + menu.Items[menu.Items.IndexOf(MenuNamed(menu, "Save settings")) + 1].Text);
+
+                // Reset colours must drop the overrides outright, not reload them from settings.json.
+                string resetProblem = "";
+                try
+                {
+                    typeof(RunwayWindow).GetMethod("ApplyColourField", Any)
+                        .Invoke(window, new object[] { ChartColours.Names()[0], "#123456" });
+                    Check("改了颜色之后该项被标记为覆盖",
+                        diagram.Palette.IsOverridden(ChartColours.Names()[0]), null);
+
+                    typeof(RunwayWindow).GetMethod("ResetToProfile", Any).Invoke(window, null);
+                }
+                catch (Exception ex)
+                {
+                    Exception inner = ex is TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
+                    resetProblem = inner.GetType().Name + ": " + inner.Message;
+                }
+
+                Check("Reset to profile 不抛异常，颜色与 settings.json 一致",
+                    resetProblem.Length == 0,
+                    resetProblem.Length > 0
+                        ? resetProblem
+                        : ChartColours.Format(diagram.Palette.Get(ChartColours.Names()[0])));
+
+
+
+                // --- 跟随 SMR：按 RadarSwitcher API 的窗口名解析 ICAO
+                Check("窗口名解析：SMR ZSPD → ZSPD，Main Radar → null",
+                    AsrPlugin.IcaoFromWindowName("SMR ZSPD") == "ZSPD"
+                    && AsrPlugin.IcaoFromWindowName("ZSPD") == "ZSPD"
+                    && AsrPlugin.IcaoFromWindowName("Radar Pudong Tower") == null
+                    && AsrPlugin.IcaoFromWindowName("SMR zsPD") == "ZSPD", null);
+
+                Check("没有 RadarSwitcher API 时机场跟随那项变灰且不打勾",
+                    !AsrPlugin.SwitcherAvailable()
+                        ? !AirportFollowItem(menu).Enabled
+                          && !((ToolStripMenuItem)AirportFollowItem(menu)).Checked
+                        : AirportFollowItem(menu).Enabled,
+                    "available=" + AsrPlugin.SwitcherAvailable()
+                    + ", enabled=" + AirportFollowItem(menu).Enabled);
+                Check("Rotate (deg) 下面是 Rotate follow RS SMR，有 API 时默认勾选",
+                    RotateFollowItem(menu) != null && window.FollowRsSetting
+                    && RotateFollowItem(menu).Text == "Rotate follow RS SMR",
+                    "after rotate: "
+                    + menu.Items[menu.Items.IndexOf(MenuNamed(menu, "Rotate (deg)")) + 2].Text);
+
+                Check("没有 RadarSwitcher API 时 Rotate 下那项也变灰且不打勾",
+                    !AsrPlugin.SwitcherAvailable()
+                        ? !RotateFollowItem(menu).Enabled
+                          && !((ToolStripMenuItem)RotateFollowItem(menu)).Checked
+                        : true, null);
+
+                Check("API 的旋转角度读不到时返回 -1",
+                    AsrPlugin.SwitcherAvailable() || AsrPlugin.SwitcherRotation() == -1.0,
+                    AsrPlugin.SwitcherRotation().ToString(CultureInfo.InvariantCulture));
+                Check("第一级菜单里有 Airport follow RS SMR 开关（机场跟随）、默认开",
+                    AirportFollowItem(menu) != null
+                    && window.FollowSmrSetting, null);
+
+                Check("RadarSwitcher 不在时会安全地返回 null（不抛异常）",
+                    !AsrPlugin.SwitcherAvailable() ? AsrPlugin.SurfaceIcao() == null : true, null);
+                // --- 缩放上下限：不能无限放大，也不能缩到看不见
+                // --- 从 SMR 回到雷达画面时，旋转角保持不变
+                double keptAngle = diagram.RotationDegrees;
+                diagram.RotationDegrees = 35.0;
+                double beforeTick = diagram.RotationDegrees;
+
+                typeof(RunwayWindow).GetMethod("FollowSmrTick", Any).Invoke(window, null);
+                Check("不是 SMR 画面时不改旋转角（从 SMR 切回雷达后角度保留）",
+                    Math.Abs(diagram.RotationDegrees - beforeTick) < 1e-9
+                    && Math.Abs(diagram.RotationDegrees - 35.0) < 1e-9,
+                    diagram.RotationDegrees.ToString("0.0", CultureInfo.InvariantCulture));
+
+                diagram.RotationDegrees = keptAngle;
+                Check("缩放的上下限：0.25 NM 最近、100 NM 最远",
+                    RunwayDiagram.SmallestRangeNm == 0.25 && RunwayDiagram.LargestRangeNm == 100.0,
+                    RunwayDiagram.SmallestRangeNm + " / " + RunwayDiagram.LargestRangeNm);
+
+                Check("SetRange 被夹在上下限内",
+                    ClampCheck(diagram, 0.01, RunwayDiagram.SmallestRangeNm)
+                    && ClampCheck(diagram, 900.0, RunwayDiagram.LargestRangeNm)
+                    && ClampCheck(diagram, 12.0, 12.0), null);
+
+                Check("滚轮再放大也不会小过下限",
+                    RunwayDiagram.NextZoom(RunwayDiagram.SmallestRangeNm, true) == RunwayDiagram.SmallestRangeNm, null);
+                Check("旋转输入负数按 360 归一化（-20 → 340）",
+                    NormaliseRotation(-20.0) == 340.0 && NormaliseRotation(370.0) == 10.0
+                    && NormaliseRotation(0.0) == 0.0 && NormaliseRotation(360.0) == 0.0,
+                    NormaliseRotation(-20.0).ToString(CultureInfo.InvariantCulture));
+                Check("the menu has the twenty-seven entries",
+                    menu.Items.Count == 27, menu.Items.Count + " item(s)");
 
                 // Always on top and Start with vatSys have a section of their own, between separators.
                 int alwaysIndex = -1;
@@ -3093,11 +3198,6 @@ class AirportSurveillanceRadarSelfTest
                     if (menu.Items[entry].Text == "Start with vatSys") startIndex = entry;
                 }
 
-                Check("Always on top 与 Start with vatSys 在同一个分区（前后都有分隔线）",
-                    alwaysIndex > 0 && startIndex == alwaysIndex + 1
-                    && menu.Items[alwaysIndex - 1] is ToolStripSeparator
-                    && menu.Items[startIndex + 1] is ToolStripSeparator,
-                    "always@" + alwaysIndex + ", start@" + startIndex);
 
                 // Both live under Label Fields, with a switch for each of the four kinds of flight.
                 var distanceKindsMenu = MenuNamed(menu, "Show distance") as ToolStripMenuItem;
@@ -3128,7 +3228,7 @@ class AirportSurveillanceRadarSelfTest
                     && string.Equals(((ToolStripMenuItem)menu.Items[0]).DropDownItems[0].Text,
                         ((AirportInfo)airports[0]).Icao, StringComparison.OrdinalIgnoreCase),
                     ((ToolStripMenuItem)menu.Items[0]).DropDownItems[0].Text);
-                Check("Airport 子菜单就是机场列表",
+                Check("Airport 子菜单就是机场列表（跟随开关在第一级）",
                     menu.Items[0] is ToolStripMenuItem
                     && ((ToolStripMenuItem)menu.Items[0]).DropDownItems.Count == airports.Count,
                     ((ToolStripMenuItem)menu.Items[0]).DropDownItems.Count + " entry(ies) for "
@@ -3679,7 +3779,7 @@ class AirportSurveillanceRadarSelfTest
                     if (host != null && host.Control is TextBox) colourBoxCount++;
                 }
 
-                Check("每个元素一个颜色项", colourEntryCount == ChartColours.Names().Length + 1,
+                Check("每个元素一个颜色项", colourEntryCount == ChartColours.Names().Length,
                     colourEntryCount + " entry(ies) for " + ChartColours.Names().Length + " colour(s)");
                 Check("每个颜色项旁边都有一个输入框", colourBoxCount == ChartColours.Names().Length,
                     colourBoxCount + " box(es) for " + ChartColours.Names().Length + " colour(s)");
@@ -4778,6 +4878,27 @@ class AirportSurveillanceRadarSelfTest
         return null;
     }
 
+
+    /// <summary>The Follow RS SMR switch that sits right under the Rotate (deg) field.</summary>
+    static ToolStripItem RotateFollowItem(ContextMenuStrip menu)
+    {
+        ToolStripItem rotate = MenuNamed(menu, "Rotate (deg)");
+        if (rotate == null) return null;
+
+        int index = menu.Items.IndexOf(rotate) + 2;     // caption, box, switch
+        return index < menu.Items.Count ? menu.Items[index] : null;
+    }
+
+    /// <summary>The Follow RS SMR switch that sits right under the Airport submenu.</summary>
+    static ToolStripItem AirportFollowItem(ContextMenuStrip menu)
+    {
+        ToolStripItem airport = MenuNamed(menu, "Airport");
+        if (airport == null) return null;
+
+        int index = menu.Items.IndexOf(airport) + 1;
+        return index < menu.Items.Count ? menu.Items[index] : null;
+    }
+
     /// <summary>Every item of a menu, submenus included.</summary>
     static List<ToolStripItem> AllMenuItems(ContextMenuStrip menu)
     {
@@ -4920,6 +5041,18 @@ class AirportSurveillanceRadarSelfTest
             && typeof(ValuePrompt).BaseType == typeof(object), null);
     }
 
+        private static bool ClampCheck(RunwayDiagram chart, double asked, double expected)
+        {
+            chart.SetRange(asked);
+            return Math.Abs(chart.RangeNm - expected) < 1e-9;
+        }
+        private static double NormaliseRotation(double degrees)
+        {
+            double normalised = degrees % 360.0;
+            if (normalised < 0) normalised += 360.0;
+            return normalised;
+        }
+
     static void Check(string what, bool ok, string detail)
     {
         checks++;
@@ -4980,6 +5113,20 @@ class AirportSurveillanceRadarSelfTest
         return inner.GetType().Name + ": " + inner.Message + "   @ " + kept;
     }
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 

@@ -332,6 +332,255 @@ namespace Asr
 
             return Environment.CurrentDirectory;
         }
+        // ------------------------------------------------------------------ RadarSwitcher
+
+        private static Type switcherApi;
+        private static Action switcherHandler;
+        private static RunwayWindow openWindow;
+
+        /// <summary>
+        /// RadarSwitcher.RadarSwitcherApi, found among the loaded assemblies. Null when the plug-in is not
+        /// installed, which is not an error: the chart simply does not follow then.
+        /// </summary>
+        private static Type SwitcherApi()
+        {
+            if (switcherApi != null) return switcherApi;
+
+            try
+            {
+                foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+                {
+                    if (assembly == null) continue;
+                    if (assembly.GetName().Name != "RadarSwitcher") continue;
+
+                    switcherApi = assembly.GetType("RadarSwitcher.RadarSwitcherApi", false);
+                    return switcherApi;
+                }
+            }
+            catch (Exception)
+            {
+                // Following is optional.
+            }
+
+            return null;
+        }
+
+        internal static bool SwitcherAvailable()
+        {
+            return SwitcherApi() != null;
+        }
+
+        private static object SwitcherValue(string name)
+        {
+            Type api = SwitcherApi();
+            if (api == null) return null;
+
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.Static;
+
+            PropertyInfo property = api.GetProperty(name, flags);
+            if (property != null && property.CanRead) return property.GetValue(null, null);
+
+            FieldInfo field = api.GetField(name, flags);
+            return field == null ? null : field.GetValue(null);
+        }
+
+        /// <summary>Any numeric value as a double; NaN when it is null or not a number.</summary>
+        private static double SwitcherNumber(object value)
+        {
+            if (value == null) return double.NaN;
+
+            try
+            {
+                if (value is double || value is float || value is int || value is long
+                    || value is short || value is decimal)
+                {
+                    return Convert.ToDouble(value, CultureInfo.InvariantCulture);
+                }
+            }
+            catch (Exception)
+            {
+                // Falls through to NaN.
+            }
+
+            return double.NaN;
+        }
+
+        /// <summary>True while the switcher is showing one of its SMR (ground) windows.</summary>
+        internal static bool SwitcherIsSurface()
+        {
+            object value = SwitcherValue("IsSurface");
+            return value is bool && (bool)value;
+        }
+
+        /// <summary>The switcher's active window name, e.g. "Main Radar" or "SMR ZSPD".</summary>
+        internal static string SwitcherActiveName()
+        {
+            return SwitcherValue("ActiveWindowName") as string;
+        }
+
+        /// <summary>The rotation the switcher is drawing with (0..359 clockwise), or -1 when it is not known.</summary>
+        internal static double SwitcherRotation()
+        {
+            double value = SwitcherNumber(SwitcherValue("ActiveRotationDegrees"));
+            if (double.IsNaN(value)) return -1.0;
+
+            value = value % 360.0;
+            if (value < 0.0) value += 360.0;
+
+            return value;
+        }
+
+        internal static void HookSwitcher(RunwayWindow window)
+        {
+            openWindow = window;
+
+            Type api = SwitcherApi();
+            if (api == null || switcherHandler != null) return;
+
+            try
+            {
+                EventInfo changed = api.GetEvent("Changed", BindingFlags.Public | BindingFlags.Static);
+                if (changed == null) return;
+
+                switcherHandler = delegate
+                {
+                    RunwayWindow target = openWindow;
+                    if (target != null) target.OnSwitcherChanged();
+                };
+
+                changed.AddEventHandler(null, switcherHandler);
+            }
+            catch (Exception)
+            {
+                switcherHandler = null;
+            }
+        }
+
+        internal static void UnhookSwitcher()
+        {
+            openWindow = null;
+
+            Type api = SwitcherApi();
+            if (api == null || switcherHandler == null) return;
+
+            try
+            {
+                EventInfo changed = api.GetEvent("Changed", BindingFlags.Public | BindingFlags.Static);
+                if (changed != null) changed.RemoveEventHandler(null, switcherHandler);
+            }
+            catch (Exception)
+            {
+                // A handler that cannot be removed dies with the assembly.
+            }
+
+            switcherHandler = null;
+        }
+
+        /// <summary>
+        /// The ICAO of the airport the SMR window is showing, or null when a radar picture is up. The seat
+        /// name is the ICAO in this profile ("SMR ZSPD"); vatSys' own seat is used as a fallback.
+        /// </summary>
+        internal static string SurfaceIcao()
+        {
+            if (SwitcherAvailable())
+            {
+                if (!SwitcherIsSurface()) return null;              // a radar window: leave the chart alone
+
+                string fromName = IcaoFromWindowName(SwitcherActiveName());
+                if (fromName != null) return fromName;
+            }
+
+            return NormaliseIcao(SeatIcao());
+        }
+
+        /// <summary>"SMR ZSPD" or "ZSPD" gives ZSPD; the last four-letter word of a longer name wins.</summary>
+        internal static string IcaoFromWindowName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+
+            string[] parts = name.Split(new char[] { ' ', '_', '-', '(', ')', '/', ':', ',', '.' },
+                StringSplitOptions.RemoveEmptyEntries);
+
+            for (int i = parts.Length - 1; i >= 0; i--)
+            {
+                string icao = NormaliseIcao(parts[i]);
+                if (icao != null && parts[i].Length == 4) return icao;
+            }
+
+            return null;
+        }
+
+        /// <summary>Four letters or digits: "ZSPD_TWR" is taken as ZSPD; anything else gives null.</summary>
+        internal static string NormaliseIcao(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return null;
+
+            var letters = new StringBuilder();
+            foreach (char c in text.ToUpperInvariant())
+            {
+                if (!char.IsLetterOrDigit(c)) continue;
+
+                letters.Append(c);
+                if (letters.Length == 4) break;
+            }
+
+            return letters.Length == 4 ? letters.ToString() : null;
+        }
+
+        /// <summary>vatSys' own seat for the airport code, used when the window name does not carry one.</summary>
+        private static string SeatIcao()
+        {
+            try
+            {
+                object asd = null;
+
+                foreach (Form form in Application.OpenForms)
+                {
+                    if (form == null || form.GetType().FullName != "vatsys.MainForm") continue;
+
+                    FieldInfo field = form.GetType().GetField("ASD",
+                        BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                    if (field != null) asd = field.GetValue(form);
+
+                    if (asd == null)
+                    {
+                        PropertyInfo property = form.GetType().GetProperty("ASD",
+                            BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+                        if (property != null) asd = property.GetValue(form, null);
+                    }
+
+                    break;
+                }
+
+                if (asd == null) return null;
+
+                PropertyInfo positionProperty = asd.GetType().GetProperty("DisplayPosition",
+                    BindingFlags.Instance | BindingFlags.Public);
+                if (positionProperty == null) return null;
+
+                object position = positionProperty.GetValue(asd, null);
+                if (position == null) return null;
+
+                Type type = position.GetType();
+
+                string icao = NormaliseIcao(ReadText(position, type, "ASMGCSAirport"));
+                if (icao == null) icao = NormaliseIcao(ReadText(position, type, "Name"));
+
+                return icao;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        private static string ReadText(object instance, Type type, string name)
+        {
+            PropertyInfo property = type.GetProperty(name, BindingFlags.Instance | BindingFlags.Public);
+            if (property == null) return null;
+
+            return property.GetValue(instance, null) as string;
+        }
 
         /// <summary>The section of settings.json that holds the menu settings.</summary>
         internal const string SettingsSection = "settings";
@@ -450,6 +699,8 @@ namespace Asr
         private ToolStripMenuItem alwaysOnTopItem;
         private ToolStripMenuItem saveSettingsItem;
         private ToolStripMenuItem startWithVatSysItem;
+        private ToolStripMenuItem followSmrItem;
+        private ToolStripMenuItem followRsItem;
         private ToolStripMenuItem markEveryItem;
         private ToolStripMenuItem hideAboveItem;
         private ToolStripMenuItem hideBelowItem;
@@ -509,12 +760,15 @@ namespace Asr
             Controls.Add(diagram);
 
             Load += delegate { LoadData(); };
+
+            AsrPlugin.HookSwitcher(this);
             VisibleChanged += delegate
             {
                 if (Visible) trafficTimer.Start();
                 else trafficTimer.Stop();
 
                 // The poll only runs while the window is on screen.
+                StartOrStopFollowSmr();
                 StartOrStopAlwaysOnTop();
             };
 
@@ -527,6 +781,15 @@ namespace Asr
                 {
                     alwaysOnTopTimer.Stop();
                     alwaysOnTopTimer.Dispose();
+                }
+
+                AsrPlugin.UnhookSwitcher();
+
+                if (followSmrTimer != null)
+                {
+                    followSmrTimer.Stop();
+                    followSmrTimer.Dispose();
+                    followSmrTimer = null;
                 }
             };
         }
@@ -753,13 +1016,11 @@ namespace Asr
                 colourItems[captured] = caption;
             }
 
-            coloursResetItem = new ToolStripMenuItem("Reset all to the profile");
-            coloursResetItem.Click += delegate { ResetColours(); };
-            coloursRoot.DropDownItems.Add(new ToolStripSeparator());
-            coloursRoot.DropDownItems.Add(coloursResetItem);
+            coloursResetItem = new ToolStripMenuItem("Reset to profile");
+            coloursResetItem.Click += delegate { ResetToProfile(); };
 
             rotateItem = AddField(null, "Rotate (deg)", 60,
-                delegate { return ValuePrompt.Format(diagram.RotationDegrees, "0.0"); },
+                delegate { return ValuePrompt.Format(diagram.RotationDegrees, "0"); },
                 delegate(string text)
                 {
                     double value;
@@ -768,6 +1029,17 @@ namespace Asr
                     diagram.RotationDegrees = value;
                     Repaint();
                 });
+
+            // Follow RS: takes the rotation from RadarSwitcher, so the chart turns the way its surface does.
+            followRsItem = new ToolStripMenuItem("Rotate follow RS SMR");
+            followRsItem.CheckOnClick = false;
+            followRsItem.Click += delegate { ToggleFollowRs(); };
+
+            // The airport switch sits at the top level: while an SMR window is showing, the chart follows its
+            // airport; a radar picture leaves the airport alone.
+            followSmrItem = new ToolStripMenuItem("Airport follow RS SMR");
+            followSmrItem.CheckOnClick = false;
+            followSmrItem.Click += delegate { ToggleFollowSmr(); };
 
             parallelItem = new ToolStripMenuItem("Parallel to Screen");
 
@@ -868,6 +1140,7 @@ namespace Asr
             AddFieldTo(altitudeRoot.DropDownItems, FieldFor("Below ft (blank = off)"));
 
             chartMenu.Items.Add(airportRoot);
+            chartMenu.Items.Add(followSmrItem);
             chartMenu.Items.Add(new ToolStripSeparator());
             chartMenu.Items.Add(extensionRoot);
             chartMenu.Items.Add(ringsRoot);
@@ -877,6 +1150,7 @@ namespace Asr
             AddFieldTo(chartMenu.Items, FieldFor("Leader line (min)"));
             AddFieldTo(chartMenu.Items, FieldFor("History trails"));
             AddFieldTo(chartMenu.Items, FieldFor("Rotate (deg)"));
+            chartMenu.Items.Add(followRsItem);
             chartMenu.Items.Add(parallelItem);
             chartMenu.Items.Add(new ToolStripSeparator());
             chartMenu.Items.Add(trafficItem);
@@ -890,6 +1164,7 @@ namespace Asr
             chartMenu.Items.Add(startWithVatSysItem);
             chartMenu.Items.Add(new ToolStripSeparator());
             chartMenu.Items.Add(saveSettingsItem);
+            chartMenu.Items.Add(coloursResetItem);
 
             diagram.ContextMenuStrip = chartMenu;
 
@@ -1053,6 +1328,22 @@ namespace Asr
 
             ringsShowItem.Checked = diagram.RingsVisible;
 
+            // No RadarSwitcher, or no window name from it: there is nothing to follow, so the switches are
+            // greyed out (and never ticked) rather than quietly doing nothing.
+            bool canFollow = AsrPlugin.SwitcherAvailable()
+                && !string.IsNullOrEmpty(AsrPlugin.SwitcherActiveName());
+
+            if (followSmrItem != null)
+            {
+                followSmrItem.Enabled = canFollow;
+                followSmrItem.Checked = followSmr && canFollow;
+            }
+
+            if (followRsItem != null)
+            {
+                followRsItem.Enabled = canFollow;
+                followRsItem.Checked = followRs && canFollow;
+            }
             foreach (ToolStripItem item in fieldsRoot.DropDownItems)
             {
                 var entry = item as ToolStripMenuItem;
@@ -1219,12 +1510,35 @@ namespace Asr
                 + (diagram.Palette.IsOverridden(name) ? "  *" : string.Empty);
         }
 
-        private void ResetColours()
+        /// <summary>
+        /// Back to the profile: both sections of settings.json next to the plug-in are read again - the colours
+        /// from "colours", everything else from "settings" - exactly as a start would. Nothing is written.
+        /// </summary>
+        private void ResetToProfile()
         {
-            diagram.Palette.ClearAll();
-            diagram.UsePalette();
-            coloursChanged = true;
-            Repaint();
+            try
+            {
+                LoadColours();              // colours, from the colours section
+                diagram.UsePalette();
+
+                ApplyDefaultSettings();     // then the defaults
+                LoadSavedSettings();        // and the settings section on top
+
+                try
+                {
+                    RefreshChartMenu();
+                }
+                catch (Exception)
+                {
+                    // The menu is rebuilt the next time it opens anyway.
+                }
+
+                Repaint();
+            }
+            catch (Exception)
+            {
+                // A settings file that cannot be read leaves the chart as it is.
+            }
         }
 
         /// <summary>The overridden colours, ready to go into the colours section of settings.json.</summary>
@@ -1525,6 +1839,7 @@ namespace Asr
         private bool flashingSeen;
         private bool editingRemark;
         private RemarkPrompt remarkPrompt;
+        private Timer followSmrTimer;
         private Timer alwaysOnTopTimer;
         private bool alwaysOnTop = true;
         private DateTime savedAt;
@@ -1903,6 +2218,8 @@ namespace Asr
             values["traffic"] = diagram.ShowTraffic ? "1" : "0";
             values["ground"] = diagram.ShowGround ? "1" : "0";
             values["compass"] = diagram.ShowCompass ? "1" : "0";
+            values["followsmr"] = followSmr ? "1" : "0";
+            values["followrs"] = followRs ? "1" : "0";
             values["ontop"] = alwaysOnTop ? "1" : "0";
             values["openonstart"] = startWithVatSys ? "1" : "0";
 
@@ -1972,6 +2289,8 @@ namespace Asr
             if (saved.TryGetValue("ground", out text)) diagram.ShowGround = text != "0";
             if (saved.TryGetValue("compass", out text)) diagram.ShowCompass = text != "0";
             if (saved.TryGetValue("ontop", out text)) alwaysOnTop = text != "0";
+            if (saved.TryGetValue("followsmr", out text)) followSmr = text != "0";
+            if (saved.TryGetValue("followrs", out text)) followRs = text != "0";
             if (saved.TryGetValue("openonstart", out text)) startWithVatSys = text != "0";
 
             if (TryNumber(saved, "hideabove", out number)) diagram.HideAboveFt = number;
@@ -2003,6 +2322,112 @@ namespace Asr
         {
             string code = AsrPlugin.PluginCode.ToUpperInvariant();
             Text = diagram.Airport == null ? code : code + ":" + diagram.Airport.Icao;
+        }
+
+        /// <summary>True while the chart follows the SMR window's airport.</summary>
+        private bool followSmr = true;
+
+        /// <summary>True while the rotation follows the one RadarSwitcher draws with.</summary>
+        private bool followRs = true;
+
+        /// <summary>How often the seat is looked at as a backstop, in milliseconds.</summary>
+        internal const int FollowSmrPollMs = 200;
+
+        /// <summary>Read by the self test.</summary>
+        internal bool FollowSmrSetting
+        {
+            get { return followSmr; }
+        }
+
+        /// <summary>Read by the self test.</summary>
+        internal bool FollowRsSetting
+        {
+            get { return followRs; }
+        }
+
+        private void ToggleFollowSmr()
+        {
+            if (!followSmrItem.Enabled) return;
+
+            followSmr = !followSmr;
+
+            followSmrItem.Checked = followSmr;
+            StartOrStopFollowSmr();
+        }
+
+        private void ToggleFollowRs()
+        {
+            if (!followRsItem.Enabled) return;
+
+            followRs = !followRs;
+
+            followRsItem.Checked = followRs;
+            StartOrStopFollowSmr();
+
+            if (followRs) FollowSmrTick();
+        }
+
+        private void StartOrStopFollowSmr()
+        {
+            if (followSmrTimer == null)
+            {
+                followSmrTimer = new Timer();
+                followSmrTimer.Interval = FollowSmrPollMs;
+                followSmrTimer.Tick += delegate { FollowSmrTick(); };
+            }
+
+            if ((followSmr || followRs) && Visible) followSmrTimer.Start();
+            else followSmrTimer.Stop();
+
+            if ((followSmr || followRs) && Visible) FollowSmrTick();
+        }
+
+        /// <summary>The switcher changed window: follow it at once, without waiting for the poll.</summary>
+        internal void OnSwitcherChanged()
+        {
+            if (!followSmr && !followRs) return;
+
+            FollowSmrTick();
+        }
+
+        /// <summary>
+        /// One look: the rotation follows the switcher's, and while an SMR window is showing the chart moves to
+        /// its airport. A radar picture leaves the airport exactly where it is.
+        /// </summary>
+        private void FollowSmrTick()
+        {
+            if (!followSmr && !followRs) return;
+
+            try
+            {
+                if (followRs)
+                {
+                    // Only an SMR picture carries a rotation worth following. The moment the switcher goes
+                    // back to a radar window the chart keeps the angle it had, instead of snapping to north up.
+                    if (AsrPlugin.SwitcherIsSurface())
+                    {
+                        double rotation = AsrPlugin.SwitcherRotation();
+                        if (rotation >= 0.0 && Math.Abs(diagram.RotationDegrees - rotation) > 0.05)
+                        {
+                            diagram.RotationDegrees = rotation;     // the setter repaints
+                        }
+                    }
+                }
+
+                if (!followSmr) return;
+
+                string icao = AsrPlugin.SurfaceIcao();
+                if (icao == null) return;
+
+                if (diagram.Airport != null
+                    && string.Equals(diagram.Airport.Icao, icao, StringComparison.OrdinalIgnoreCase)) return;
+
+                SelectAirport(icao);        // ignores an ICAO that is not in Airspace.xml
+            }
+            catch (Exception)
+            {
+                // Nothing to do: the chart simply stays as it is.
+            }
         }
 
         private void SelectAirport(string icao)
@@ -2038,4 +2463,5 @@ namespace Asr
         }
     }
 }
+
 
