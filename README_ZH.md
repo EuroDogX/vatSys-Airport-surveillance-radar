@@ -122,7 +122,7 @@ North Right；没有 North Down，因为跑道头朝下和朝上是同一张图�
 
 <img src="selftest/preview/preview-readme.png" alt="预览">
 
-*ZSPD，北朝上，延长线每 2 km 一格并标注距离，Reminder line 在 4 km 处；机组标牌三行：`呼号 跑道` /
+*ZSSS，北朝上，延长线每 2 km 一格并标注距离，Reminder line 在 4 km 处；机组标牌三行：`呼号 跑道` /
 `机型 尾流 距离` / `高度(+升降趋势) 速度`，符号后有历史轨迹点和一分钟预测线。*
 
 - **大视距**（50–100 NM）下跑道本身可能不足 1 px，此时只省略跑道线；**延长线、刻度、数字与 Reminder
