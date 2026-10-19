@@ -135,7 +135,7 @@ wheel to see more.
 
 <img src="selftest/preview/preview-readme.png" alt="Preview">
 
-*ZSPD, north up: extension marks every 2 km with their distances, the reminder line at 4 km. Each label is
+*ZSSS, north up: extension marks every 2 km with their distances, the reminder line at 4 km. Each label is
 three rows — `callsign runway` / `type wake distance` / `altitude (+trend) speed` — behind a symbol with
 history dots and a one-minute velocity vector.*
 
