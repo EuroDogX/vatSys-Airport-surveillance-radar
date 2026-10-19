@@ -110,7 +110,9 @@ Save settings
 Reset to profile                colours and settings are re-read from settings.json (nothing written)
 ```
 
-The menu opens anywhere in the window, not only over the chart.
+The menu opens anywhere in the window, not only over the chart. `Parallel to Screen` has three presets —
+North Up, North Left and North Right; there is no North Down, because the runway pointing down the screen is
+the same picture read from the other end.
 
 ### Mouse and keyboard
 
@@ -162,7 +164,8 @@ history dots and a one-minute velocity vector.*
 - **Label rows**: `callsign` + `runway`; `type` + `wake` + `distance`; `altitude (+climb/descent arrow)` +
   `speed`, plus an always-reserved REMARK row at the foot. Altitude shows feet below 10 000 ft (rounded to
   the nearest 10 ft) and flight levels at and above; distance is in kilometres, with one decimal below 10 km
-  and whole kilometres above.
+  and whole kilometres above. When the flight plan names a landing runway, the distance is measured to its
+  threshold; otherwise it is measured to the runway centre.
 - **The runway cell follows the kind of flight**: a departure shows the runway it is leaving from, an arrival
   the runway it will land on, a local flight the departure runway while it is on the ground and the landing
   runway once airborne, and anything unrelated the landing runway.
