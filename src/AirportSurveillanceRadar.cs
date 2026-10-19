@@ -58,6 +58,25 @@ namespace Asr
             // A track is not always coupled to its plan, so the chart keeps its own copy of the plans
             // and looks the callsign up in it.
             FlightPlanStore.Update(updated);
+
+            // A handoff is a change to the plan, not to the track, and radar updates are much slower:
+            // read the handoff state here and repaint at once, so the transfer shows as it happens.
+            if (TrafficStore.RefreshHandoff(updated)) RepaintChart();
+        }
+
+        /// <summary>Repaints the chart on the UI thread, if it is open. Safe from a vatSys callback.</summary>
+        internal static void RepaintChart()
+        {
+            RunwayWindow chart = window;
+            if (chart == null) return;
+
+            try
+            {
+                MMI.InvokeOnGUI(delegate { chart.Repaint(); });
+            }
+            catch
+            {
+            }
         }
 
         public void OnRadarTrackUpdate(RDP.RadarTrack updated)
@@ -909,7 +928,7 @@ namespace Asr
                     SetRingSpacing(value);
                 });
 
-            radialItem = AddField(null, "Radial lines (0 = off, max 12)", 60,
+            radialItem = AddField(null, "Radial lines (0 = off, max 20)", 60,
                 delegate { return diagram.RadialCount.ToString(CultureInfo.InvariantCulture); },
                 delegate(string typed)
                 {
@@ -962,7 +981,7 @@ namespace Asr
             AddFieldTo(ringsRoot.DropDownItems, FieldFor("Label count (0 = off, max 8)"));
             AddFieldTo(ringsRoot.DropDownItems, FieldFor("Number every (rings)"));
             AddFieldTo(ringsRoot.DropDownItems, FieldFor("Labels rotate (deg)"));
-            AddFieldTo(ringsRoot.DropDownItems, FieldFor("Radial lines (0 = off, max 12)"));
+            AddFieldTo(ringsRoot.DropDownItems, FieldFor("Radial lines (0 = off, max 20)"));
 
             fieldsRoot = new ToolStripMenuItem("Label Fields");
             foreach (RunwayDiagram.LabelField field in RunwayDiagram.AllLabelFields())
@@ -1168,8 +1187,10 @@ namespace Asr
 
             diagram.ContextMenuStrip = chartMenu;
 
-            // A handoff flashes: the phase is turned over twice a second, and only while something is
-            // actually flashing, so the chart is not repainted for nothing.
+            // Handoffs flash: the phase is turned over twice a second, and only while something is
+            // actually flashing, so the chart is not repainted for nothing. That is an incoming handoff
+            // (until it is accepted), or a flight handed off by this controller during the 13 seconds
+            // after the receiver accepted it.
             // The timer runs at twice the flash rate: a handoff that arrives hides its label at once, and
             // the label then blinks for half a second at a time.
             flashTimer = new Timer();
@@ -1181,6 +1202,11 @@ namespace Asr
                 SyncSelectionFromVatSys();
 
                 if (!Visible) return;
+
+                // Handoffs are driven by the flight plans, not by the tracks; re-read them here as a
+                // safety net, so a missed plan callback cannot leave a stale state on the chart for
+                // longer than one tick.
+                if (TrafficStore.RefreshHandoffs()) Repaint();
 
                 if (!TrafficStore.AnyHandoffFlashing())
                 {
@@ -1212,6 +1238,14 @@ namespace Asr
             diagram.AircraftMenuRequested += delegate(TrafficTarget target, Point at) { OpenAircraftMenu(target, at); };
             diagram.TargetSelectRequested += delegate(TrafficTarget target) { SelectAircraft(target); };
             diagram.RemarkRequested += delegate(TrafficTarget target, Point at) { EditRemark(target, at); };
+
+            // A middle click on the beam of a flight handed off and accepted puts it back to normal:
+            // the flash stops and the beam and label are drawn at full strength again.
+            diagram.HandoffAcknowledged += delegate(TrafficTarget target)
+            {
+                if (target == null) return;
+                if (TrafficStore.Acknowledge(target.Key)) Repaint();
+            };
 
             // The same menu anywhere in the window, not just on the chart.
             ContextMenuStrip = chartMenu;
@@ -1748,7 +1782,7 @@ namespace Asr
         /// <summary>Left click on the label's remark row: edit the operator data, as the ASD's popup does.</summary>
         private void EditRemark(TrafficTarget target, Point at)
         {
-            if (target == null) return;
+            if (target == null || target.ControlledByOther) return;
 
             editingRemark = true;                       // the box must not be covered by the lift
             try
@@ -2464,7 +2498,7 @@ namespace Asr
         /// Repaints the chart. The window used to carry a status line under the chart; it is gone, so
         /// this only has to make sure the picture is up to date after a setting changed.
         /// </summary>
-        private void Repaint()
+        internal void Repaint()
         {
             diagram.Invalidate();
         }

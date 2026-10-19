@@ -139,16 +139,21 @@ $exitCode = $LASTEXITCODE
 if ($exitCode -ne 0) { throw "Compilation failed with exit code $exitCode" }
 
 # Ship the maintenance scripts with the binaries so they are available wherever the folder is copied.
-# The README and its picture stay in the repository: the README points at selftest\preview\, which a
-# dist\ copy or a profile folder does not have, so shipping it there would only show a broken image.
 foreach ($extra in 'unblock.ps1', 'Unblock.cmd') {
     $source = Join-Path $root $extra
     if (Test-Path $source) { Copy-Item $source $OutDir -Force }
 }
 
-foreach ($stale in 'README.md', 'README.en.md', 'preview.png') {
+# The build output is code and maintenance scripts only: the README lives in the repository (its
+# pictures are there too), and no image is ever produced or copied into dist\.
+foreach ($stale in 'README.md', 'README.en.md') {
     $path = Join-Path $OutDir $stale
     if (Test-Path $path) { Remove-Item -LiteralPath $path -Force }
+}
+
+foreach ($image in (Get-ChildItem -LiteralPath $OutDir -File -Recurse |
+        Where-Object { $_.Extension -match '^\.(png|jpe?g|gif|bmp|ico)$' })) {
+    Remove-Item -LiteralPath $image.FullName -Force
 }
 
 # vatSys.exe.config does not enable <loadFromRemoteSources>, so a plugin DLL that still carries the

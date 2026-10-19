@@ -237,6 +237,7 @@ namespace Asr
         private Color trafficRoundTrip = Color.FromArgb(60, 220, 60);
         private Color trafficNoPlan = Color.FromArgb(255, 150, 40);
         private Color trafficUnrelated = DefaultUnrelated;
+        private Color trafficTransNotify = DefaultTransNotify;
 
         // Which kinds of flight show the distance and the runway. All of them, until the menu says otherwise.
         private int distanceKinds = (int)(TrafficKind.Departure | TrafficKind.Arrival | TrafficKind.Local | TrafficKind.Other);
@@ -321,6 +322,12 @@ namespace Asr
             public RectangleF RunwayCell;
 
             /// <summary>
+            /// The rectangles of the text actually drawn in the label. The leader line may cross the
+            /// empty parts of the label, but it keeps a small margin around these glyphs.
+            /// </summary>
+            internal readonly List<RectangleF> TextCells = new List<RectangleF>();
+
+            /// <summary>
             /// Where the second cell of the second row was drawn. The callsign row lines its fields up;
             /// every other row sits tight against its first cell, so this is normally left of the
             /// runway cell — which is what keeps the label narrow.
@@ -352,6 +359,12 @@ namespace Asr
         internal event Action<TrafficTarget, Point> AircraftMenuRequested;
         internal event Action<TrafficTarget> TargetSelectRequested;
         internal event Action<TrafficTarget, Point> RemarkRequested;
+
+        /// <summary>
+        /// A middle click on the beam of a flight that was handed off and accepted: the window puts it
+        /// back to normal (no more flash, no more transparency).
+        /// </summary>
+        internal event Action<TrafficTarget> HandoffAcknowledged;
 
         /// <summary>The labels of the last paint pass (the self test reads these).</summary>
         internal List<LabelBox> LastLabels
@@ -523,7 +536,7 @@ namespace Asr
         }
 
         /// <summary>Hard ceiling on the radial lines, so the chart stays readable.</summary>
-        internal const int MaximumRadialCount = 12;
+        internal const int MaximumRadialCount = 20;
 
         /// <summary>The true bearing of radial <paramref name="index"/>: the lines share 360 degrees.</summary>
         internal double RadialBearing(int index)
@@ -986,6 +999,7 @@ namespace Asr
             trafficRoundTrip = colours.Get(ChartColours.TrafficRoundTrip);
             trafficNoPlan = colours.Get(ChartColours.TrafficNoPlan);
             trafficUnrelated = colours.Get(ChartColours.TrafficUnrelated);
+            trafficTransNotify = colours.Get(ChartColours.TrafficTransNotify);
 
             dim = compass;
 
@@ -1028,6 +1042,7 @@ namespace Asr
             colours.SetThemed(ChartColours.TrafficRoundTrip, DefaultRoundTrip);
             colours.SetThemed(ChartColours.TrafficNoPlan, DefaultNoPlan);
             colours.SetThemed(ChartColours.TrafficUnrelated, DefaultUnrelated);
+            colours.SetThemed(ChartColours.TrafficTransNotify, DefaultTransNotify);
 
             UsePalette();
 
@@ -1065,6 +1080,7 @@ namespace Asr
             colours.SetThemed(ChartColours.TrafficRoundTrip, DefaultRoundTrip);
             colours.SetThemed(ChartColours.TrafficNoPlan, DefaultNoPlan);
             colours.SetThemed(ChartColours.TrafficUnrelated, DefaultUnrelated);
+            colours.SetThemed(ChartColours.TrafficTransNotify, DefaultTransNotify);
 
             UsePalette();
         }
@@ -1075,6 +1091,11 @@ namespace Asr
 
         /// <summary>Grey for a flight that neither leaves from nor goes to the airport on screen.</summary>
         internal static readonly Color DefaultUnrelated = Color.FromArgb(150, 150, 150);
+
+        /// <summary>
+        /// The transfer colour: white, the same neutral the ASD uses for its post-jurisdiction flash.
+        /// </summary>
+        internal static readonly Color DefaultTransNotify = Color.FromArgb(255, 255, 255);
 
         /// <summary>How far the drawing colours are lifted towards white.</summary>
         internal const double BrightnessBoost = 0.35;
@@ -1167,6 +1188,12 @@ namespace Asr
             get { return trafficUnrelated; }
         }
 
+        /// <summary>The colour that marks a transfer: an incoming handoff, or one waiting to be accepted.</summary>
+        internal Color TransNotifyColour
+        {
+            get { return trafficTransNotify; }
+        }
+
         /// <summary>
         /// Which half of the flash is showing. The window's flash timer turns it over; the self test sets
         /// it by hand so a render is reproducible.
@@ -1191,31 +1218,87 @@ namespace Asr
 
         private string selectedKey;
 
-        /// <summary>The colour this aircraft is drawn in: the handoff colour while a handoff is showing.</summary>
+        /// <summary>
+        /// The colour this aircraft is drawn in: transnotify while a transfer is showing (an incoming
+        /// handoff, or one handed off and not accepted yet), otherwise its ordinary crew colour.
+        /// </summary>
         internal Color DrawColour(TrafficTarget target)
         {
             if (target == null) return traffic;
 
-            // A flight being handed to this controller flashes, but it wears its ordinary colour: there is
-            // no separate handoff colour any more.
+            if (target.HandoffIn || target.HandoffOut) return trafficTransNotify;
+
             return BaseTrafficColour(target);
         }
 
-        /// <summary>True when this aircraft's label is blinking because of a handoff.</summary>
+        /// <summary>
+        /// True when this aircraft blinks: an incoming handoff stays blinking until it is accepted, and
+        /// a flight handed off by this controller blinks for 13 seconds after the receiver accepts it.
+        /// </summary>
         internal static bool HandoffFlashActive(TrafficTarget target)
         {
             if (target == null) return false;
 
-            return target.HandoffIn;
+            if (target.HandoffIn) return true;
+            if (!target.HandoffAccepted) return false;
+
+            return (DateTime.UtcNow - target.HandoffAcceptedUtc).TotalSeconds < TrafficStore.HandoffFlashSeconds;
         }
 
         /// <summary>
-        /// True while the label of a flashing aircraft is in its hidden half. Flashing *is* the label
-        /// going away for half a second and coming back; the symbol and its trail stay put.
+        /// True while the label of a blinking aircraft is in its hidden half. Flashing is the label
+        /// going away for half a second and coming back; the trail and the prediction line stay put.
         /// </summary>
         internal bool LabelHidden(TrafficTarget target)
         {
             return !flashPhase && HandoffFlashActive(target);
+        }
+
+        /// <summary>
+        /// True while the dot in the middle of the beam is in its hidden half. An incoming handoff
+        /// keeps its ring showing and only the middle blinks.
+        /// </summary>
+        internal bool BeaconCoreHidden(TrafficTarget target)
+        {
+            return !flashPhase && target != null && target.HandoffIn;
+        }
+
+        /// <summary>
+        /// Alpha (0-255) for a flight accepted by the receiver: higher is more solid. 166 is 65 % opaque,
+        /// so the flight reads as "no longer mine" without disappearing.
+        /// </summary>
+        internal const int HandoffDimAlpha = 166;
+
+        /// <summary>
+        /// True for a flight handed off by this controller and accepted by the receiver, while it is
+        /// still inside its first minute: its beam, label and trail are drawn slightly transparent.
+        /// After that it looks like any other flight again, whether or not it was acknowledged.
+        /// </summary>
+        internal static bool Dimmed(TrafficTarget target)
+        {
+            if (target == null || !target.HandoffAccepted) return false;
+
+            return (DateTime.UtcNow - target.HandoffAcceptedUtc).TotalSeconds < TrafficStore.HandoffDimSeconds;
+        }
+
+        /// <summary>Applies the transfer transparency to a colour.</summary>
+        internal static Color DimmedColour(Color colour)
+        {
+            return Color.FromArgb(HandoffDimAlpha, colour);
+        }
+
+        /// <summary>
+        /// The colour of the history dots and the velocity vector. They never take the transfer colour:
+        /// a handoff only recolours the dot in the middle of the beam (and the label). Once the aircraft
+        /// is accepted they fade with its beam and label at once, but they never blink: the trail stays
+        /// drawn through both halves of the flash.
+        /// </summary>
+        internal Color TrailColour(TrafficTarget target)
+        {
+            if (target == null) return traffic;
+
+            Color colour = BaseTrafficColour(target);
+            return Dimmed(target) ? DimmedColour(colour) : colour;
         }
 
         /// <summary>
@@ -1635,6 +1718,16 @@ namespace Asr
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
+
+            // A middle click on the beam acknowledges a transfer: the flight stops flashing and is drawn
+            // at full strength again. It is the only middle-click action, and it never pans.
+            if (e.Button == MouseButtons.Middle)
+            {
+                TrafficTarget acknowledged = HitTestSymbol(e.Location);
+                if (acknowledged != null && HandoffAcknowledged != null) HandoffAcknowledged(acknowledged);
+                return;
+            }
+
             if (e.Button != MouseButtons.Left) return;
 
             // A press on a label drags that label; anywhere else pans the chart. A press that is let go
@@ -1754,6 +1847,10 @@ namespace Asr
 
                 if (!box.RemarkRow.IsEmpty && box.RemarkRow.Contains(at))
                 {
+                    // The operator data belongs to the controller working the flight. When another
+                    // controller owns it, the row is still shown but does nothing.
+                    if (box.Target.ControlledByOther) return;
+
                     // The point handed over is the top left corner of the remark row: the popup lines up with
                     // the altitude row's left edge and sits just under it, wherever the click landed.
                     if (RemarkRequested != null)
@@ -1869,7 +1966,9 @@ namespace Asr
 
                 if (showTraffic) DrawTraffic(g, font, smallFont);
 
-                DrawCentreMarker(g);
+                // The centre cross belongs to the range rings; without them it would just be a stray
+                // mark over the runways.
+                if (ringsVisible) DrawCentreMarker(g);
             }
         }
         // ------------------------------------------------------------------ parts
@@ -1886,8 +1985,8 @@ namespace Asr
             PointF anchor = AirportCentrePixel();
 
             // The rings are a shade brighter than the rest of the secondary furniture: they carry the
-            // distances, so they have to be readable against the dark canvas.
-            using (var pen = new Pen(Color.FromArgb(190, ring), 1f))
+            // distances, so they have to be readable against the dark canvas. They are drawn opaque.
+            using (var pen = new Pen(ring, 1f))
             {
                 pen.DashStyle = DashStyle.Dash;
 
@@ -1912,7 +2011,7 @@ namespace Asr
                 float length = (float)(reachNm * pixelsPerNm);
                 float beyond = length + 10f;                       // the label sits just past the line
 
-                using (var radialPen = new Pen(Color.FromArgb(150, ring), 1f))
+                using (var radialPen = new Pen(ring, 1f))
                 using (var labelBrush = new SolidBrush(ringLabel))
                 using (var format = new StringFormat())
                 {
@@ -2269,7 +2368,7 @@ namespace Asr
                 if (at.IsEmpty) continue;
                 if (!OnScreen(at)) continue;
 
-                DrawTarget(g, font, smallFont, target, at, LabelHidden(target));
+                DrawTarget(g, font, smallFont, target, at, LabelHidden(target), BeaconCoreHidden(target));
             }
 
             // Leader lines last, so they run over the chart rather than under it.
@@ -2289,39 +2388,108 @@ namespace Asr
         }
 
         private void DrawTarget(Graphics g, Font font, Font smallFont, TrafficTarget target, PointF now,
-            bool hideLabel)
+            bool hideLabel, bool hideCore)
         {
             if (now.IsEmpty) return;
 
             // One colour per aircraft, from its flight plan; vatSys' own data is taken as it comes. A
-            // handoff that is coming to this controller, or one that has just been accepted, flashes.
+            // transfer - to us, or one of ours waiting to be accepted - wears the transnotify colour.
             Color colour = DrawColour(target);
-            Color labelColour = colour;
 
-            DrawHistory(g, target, colour);
-            DrawPrediction(g, target, colour);
+            // A flight handed off by us that the receiver has accepted stays slightly transparent until
+            // the controller acknowledges it with a middle click, so it reads as "no longer mine".
+            Color labelColour = Dimmed(target) ? DimmedColour(colour) : colour;
 
-            // Where the aircraft is now: an open circle with a dot in the middle. The leader line stops
-            // at this circle, so its radius is shared with DrawLeader.
-            using (var pen = new Pen(colour, 1.6f))
-            using (var brush = new SolidBrush(colour))
+            // The history dots and the velocity vector do not join the blink; they are left at full
+            // strength while the aircraft flashes, and only fade once it settles into the dimmed state.
+            Color trailColour = TrailColour(target);
+            DrawHistory(g, target, trailColour, now);
+            DrawPrediction(g, target, trailColour);
+
+            // Only the label and the dot in the middle of the beam blink; the ring, the trail and the
+            // velocity vector are always drawn.
+            DrawBeacon(g, target, now, hideCore);
+
+            // A handoff blinks the label: hidden for half a second, then back. A blinking label is laid
+            // out as usual and simply not drawn, so it can still be grabbed and dragged while it is in
+            // its hidden half.
+            DrawLabel(g, font, smallFont, target, now, labelColour, !hideLabel);
+        }
+
+        /// <summary>How far the dot in the middle of the beam reaches from the centre, in pixels.</summary>
+        internal const float BeaconCoreRadius = 4f;
+
+        /// <summary>
+        /// True when the beam has a filled dot in the middle: a flight that is this controller's, or one
+        /// in a handoff. Everything else is left completely hollow.
+        /// </summary>
+        internal static bool BeaconHasCore(TrafficTarget target)
+        {
+            if (target == null) return false;
+
+            return target.Controlled || target.HandoffIn || target.HandoffOut;
+        }
+
+        /// <summary>
+        /// The colour of the beam's ring. It is always the crew colour: a handoff only recolours the dot
+        /// in the middle (and the label). An accepted flight's ring is drawn transparent.
+        /// </summary>
+        internal Color BeaconRingColour(TrafficTarget target)
+        {
+            if (target == null) return traffic;
+
+            Color colour = BaseTrafficColour(target);
+            return Dimmed(target) ? DimmedColour(colour) : colour;
+        }
+
+        /// <summary>
+        /// The colour of the dot in the middle of the beam: transnotify for a flight in a handoff, and the
+        /// crew colour for one this controller is working.
+        /// </summary>
+        internal Color BeaconCoreColour(TrafficTarget target)
+        {
+            if (target == null) return traffic;
+
+            if (target.HandoffIn || target.HandoffOut) return trafficTransNotify;
+
+            return BaseTrafficColour(target);
+        }
+
+        /// <summary>
+        /// Where the aircraft is now: a ring, plus a dot in the middle for a flight that is this
+        /// controller's or in a handoff. The dot is inset from the ring, so the beam is never a solid
+        /// disc, and a flight with neither relation is left completely hollow.
+        ///
+        /// A flight we are handing off shows the transfer colour in the dot. An incoming handoff wears it
+        /// on both the ring and the dot, and only the dot blinks: the ring stays put.
+        /// </summary>
+        private void DrawBeacon(Graphics g, TrafficTarget target, PointF now, bool hideCore)
+        {
+            Color ringColour = BeaconRingColour(target);
+            Color coreColour = BeaconCoreColour(target);
+
+            using (var pen = new Pen(ringColour, 1.6f))
             {
-                g.DrawEllipse(pen, now.X - SymbolRadius, now.Y - SymbolRadius, SymbolRadius * 2, SymbolRadius * 2);
-                g.FillEllipse(brush, now.X - 1.5f, now.Y - 1.5f, 3f, 3f);
+                g.DrawEllipse(pen, now.X - SymbolRadius, now.Y - SymbolRadius,
+                    SymbolRadius * 2, SymbolRadius * 2);
 
-                // A selected aircraft wears a second ring outside its symbol: the symbol itself is left as it
-                // is, so the selection reads at a glance without hiding the aircraft.
+                if (BeaconHasCore(target) && !hideCore)
+                {
+                    using (var core = new SolidBrush(coreColour))
+                    {
+                        g.FillEllipse(core, now.X - BeaconCoreRadius, now.Y - BeaconCoreRadius,
+                            BeaconCoreRadius * 2, BeaconCoreRadius * 2);
+                    }
+                }
+
+                // A selected aircraft wears a second ring outside its symbol: the symbol itself is left as
+                // it is, so the selection reads at a glance without hiding the aircraft.
                 if (selectedKey != null && string.Equals(selectedKey, target.Key, StringComparison.OrdinalIgnoreCase))
                 {
                     float ring = SymbolRadius + SelectionRingGap;
                     g.DrawEllipse(pen, now.X - ring, now.Y - ring, ring * 2, ring * 2);
                 }
             }
-
-            // A handoff blinks the label: hidden for half a second, then back. A blinking label is laid
-            // out as usual and simply not drawn, so it can still be grabbed and dragged while it is in
-            // its hidden half.
-            DrawLabel(g, font, smallFont, target, now, labelColour, !hideLabel);
         }
 
         /// <summary>
@@ -2540,6 +2708,10 @@ namespace Asr
                                 : x + gap;
                         }
 
+                        placement.TextCells.Add(new RectangleF(
+                            x, y + (rowHeight - sizes[row][column].Height) / 2f,
+                            sizes[row][column].Width, sizes[row][column].Height));
+
                         g.DrawString(text, rowFont, brush, x, y + (rowHeight - sizes[row][column].Height) / 2f);
 
                         if (row != 0) x += sizes[row][column].Width;
@@ -2731,7 +2903,7 @@ namespace Asr
         }
 
         /// <summary>
-        /// The leader line, from the border of the label to the edge of the aircraft circle.
+        /// The leader line, from inside the label (clear of its text) to the edge of the aircraft circle.
         /// </summary>
         private void DrawLeader(Graphics g, LabelBox box)
         {
@@ -2739,19 +2911,25 @@ namespace Asr
             PointF end;
             if (!LeaderSegment(box, SymbolRadius, out start, out end)) return;
 
-            using (var pen = new Pen(Color.FromArgb(190, box.Colour), 1f))
+            // The leader keeps the label's own transparency, and is never brighter than a handoff
+            // leader: a dimmed transfer must not grow a bright line.
+            using (var pen = new Pen(Color.FromArgb(Math.Min(190, (int)box.Colour.A), box.Colour), 1f))
             {
                 g.DrawLine(pen, start, end);
             }
         }
 
+        /// <summary>Clear space kept around a piece of label text by the leader line, in pixels.</summary>
+        internal const float LeaderTextGap = 3f;
+
         /// <summary>
-        /// The leader line as two points: where it crosses the border of the label, and where it meets
-        /// the circle around the aircraft.
+        /// The leader line as two points: where it may start inside the label, and where it meets the
+        /// circle around the aircraft.
         ///
-        /// The line always aims at the middle of the label, and the part of it inside the label frame is
-        /// not drawn — so it reads as a line running from the border towards the middle, without
-        /// crossing the text. False when there is no room for a line at all.
+        /// The line always aims at the middle of the label. The empty parts of the label are fair game;
+        /// it only keeps a small gap around the text that is actually drawn, so it may run through an
+        /// empty remark row (or the gaps between fields) without crossing the glyphs. False when there
+        /// is no room for a line at all.
         /// </summary>
         internal static bool LeaderSegment(LabelBox box, float symbolRadius, out PointF start, out PointF end)
         {
@@ -2769,17 +2947,68 @@ namespace Asr
             double unitX = dx / length;
             double unitY = dy / length;
 
-            // How far the ray from the middle has to travel before it leaves the label.
+            // Start at the middle of the label unless a piece of text is in the way: then start just
+            // past the last glyph the ray would have crossed (plus the gap).
+            double startDistance = 0.0;
+
+            foreach (RectangleF cell in box.TextCells)
+            {
+                double exit = RayExitDistance(middle, unitX, unitY,
+                    RectangleF.Inflate(cell, LeaderTextGap, LeaderTextGap));
+
+                if (!double.IsNaN(exit) && exit > startDistance) startDistance = exit;
+            }
+
+            // Never start beyond the label's own border.
             double border = BorderDistance(box.Box, middle, unitX, unitY);
             if (border <= 0.0) return false;                 // the middle is not inside the label
-            if (length - border <= symbolRadius) return false; // the aircraft is against the label
-
-            start = new PointF((float)(middle.X + unitX * border), (float)(middle.Y + unitY * border));
+            startDistance = Math.Min(startDistance, border);
 
             double stop = length - symbolRadius;
+            if (startDistance >= stop) return false;         // no room left, or the text fills the way
+
+            start = new PointF((float)(middle.X + unitX * startDistance),
+                (float)(middle.Y + unitY * startDistance));
             end = new PointF((float)(middle.X + unitX * stop), (float)(middle.Y + unitY * stop));
 
             return true;
+        }
+
+        /// <summary>
+        /// Distance along a ray at which it leaves a rectangle, or NaN when the ray misses it. A
+        /// rectangle that lies behind the origin also misses.
+        /// </summary>
+        private static double RayExitDistance(PointF origin, double unitX, double unitY, RectangleF rect)
+        {
+            double enter = double.NegativeInfinity;
+            double exit = double.PositiveInfinity;
+
+            if (Math.Abs(unitX) < 1e-9)
+            {
+                if (origin.X < rect.Left || origin.X > rect.Right) return double.NaN;
+            }
+            else
+            {
+                double a = (rect.Left - origin.X) / unitX;
+                double b = (rect.Right - origin.X) / unitX;
+                enter = Math.Max(enter, Math.Min(a, b));
+                exit = Math.Min(exit, Math.Max(a, b));
+            }
+
+            if (Math.Abs(unitY) < 1e-9)
+            {
+                if (origin.Y < rect.Top || origin.Y > rect.Bottom) return double.NaN;
+            }
+            else
+            {
+                double a = (rect.Top - origin.Y) / unitY;
+                double b = (rect.Bottom - origin.Y) / unitY;
+                enter = Math.Max(enter, Math.Min(a, b));
+                exit = Math.Min(exit, Math.Max(a, b));
+            }
+
+            if (exit < enter || exit < 0) return double.NaN;
+            return exit;
         }
 
         /// <summary>
@@ -2802,9 +3031,10 @@ namespace Asr
 
         /// <summary>
         /// The history trail from RadarTrack.PositionHistory. All the dots are drawn in the aircraft's
-        /// colour and at full strength: they are not faded with age.
+        /// colour and at full strength: they are not faded with age. A dot that falls on the beacon is
+        /// skipped, so the newest point does not sit on top of the symbol.
         /// </summary>
-        private void DrawHistory(Graphics g, TrafficTarget target, Color colour)
+        private void DrawHistory(Graphics g, TrafficTarget target, Color colour, PointF symbol)
         {
             if (historyDots <= 0 || target.History == null || target.History.Length == 0) return;
 
@@ -2819,11 +3049,21 @@ namespace Asr
                     if (point == null || point.Position == null) continue;
 
                     PointF at = Project(point.Position);
+                    if (HistoryPointHidden(at, symbol)) continue;
+
                     float radius = i >= count - 2 ? 2.1f : 1.7f;       // the newest two a little larger
 
                     g.FillEllipse(brush, at.X - radius, at.Y - radius, radius * 2, radius * 2);
                 }
             }
+        }
+
+        /// <summary>True when a history dot would land on the beacon and is therefore left out.</summary>
+        internal static bool HistoryPointHidden(PointF at, PointF symbol)
+        {
+            float dx = at.X - symbol.X;
+            float dy = at.Y - symbol.Y;
+            return dx * dx + dy * dy <= SymbolRadius * SymbolRadius;
         }
 
         /// <summary>

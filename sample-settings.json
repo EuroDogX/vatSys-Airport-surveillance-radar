@@ -48,6 +48,7 @@
     "TrafficLocal": "#00B4FF",
     "TrafficRoundTrip": "#22B14C",
     "TrafficNoPlan": "#FF9C37",
-    "TrafficUnrelated": "#969696"
+    "TrafficUnrelated": "#969696",
+    "TrafficTransNotify": "#FFFFFF"
   }
 }

@@ -1,5 +1,7 @@
 ﻿# Airport Surveillance Radar (ASR)
 
+**v1.6.0**
+
 A vatSys plug-in that draws one airport's runways as a radar-style chart: the runways, the centreline extensions with their marks and distances, a reminder line, range rings, compass letters, and the traffic around the field with three-line labels and history trails.
 
 ![Preview](selftest/preview/preview-readme.png)
@@ -37,7 +39,7 @@ src\       the plug-in sources (C# 5, .NET Framework 4.0 / x86)
   Traffic.cs / FlightPlans.cs   targets, tracks, flight plans
   ChartColours.cs / ValuePrompt.cs  colours and the in-place input box
   Properties\AssemblyInfo.cs    version and InternalsVisibleTo
-selftest\  the self test (575 checks, no vatSys needed)
+selftest\  the self test (628 checks, no vatSys needed)
   run-selftest.ps1              builds and runs it, renders land in selftest\generated\
   preview\preview-readme.png    the picture above, a real window screenshot
 build.ps1  one command, output in dist\
@@ -65,12 +67,12 @@ Extension Line             ▸   Length (km) / Marks / Mark interval (km) / Mark
                                Reminder distance (km) / Reminder length (px)
 Range Rings                ▸   Show / ─── / Count (0 = auto) / Spacing km (0 = auto) / ─── /
 Label count (0 = off, max 8) / Number every (rings) /
-                               Labels rotate (deg) / Radial lines (0 = off, max 12)
+                               Labels rotate (deg) / Radial lines (0 = off, max 20)
 Label Fields               ▸   Callsign / Runway / Type / Wake / Altitude / Speed / Distance
                                ───
                                Show distance ▸   Departures / Arrivals / Local / Other
                                Show runway   ▸   Departures / Arrivals / Local / Other
-Colours                    ▸   16 colours, each with its own #RRGGBB box (empty = the profile colour)
+Colours                    ▸   17 colours, each with its own #RRGGBB box (empty = the profile colour)
 ──────────────────────────────
 Leader line (min)       [ 1.0 ]
 History trails          [ 5   ]
@@ -103,15 +105,40 @@ The window opens at **360×220** with a **200×80** minimum (anything smaller wo
 - **Runways** come from `Airspace.xml`: both threshold coordinates, with the heading *computed from the coordinates* (never from the designator, which is only printed outside the threshold). The centre of a multi-runway airport is the length-weighted average of the runway midpoints — the airport's own position in that dataset sits on the primary runway and cannot be used.
 - **Extensions**: along both centrelines, length in km, with a perpendicular mark every *n* km, optional distance numbers, and `Number every (marks)` to thin them out.
 - **Reminder line**: a short bar at a set distance from the threshold (default 4 km), its length in pixels (default 15 px).
-- **Range rings**: dashed circles about the airport centre; spacing and count are configurable, the distances are written along a few spokes (how many, how often, and at what angle are all settable).
+- **Range rings**: dashed circles about the airport centre; spacing and count are configurable, the distances are written along a few spokes (how many, how often, and at what angle are all settable). The rings and the radials are drawn **opaque**. The **centre cross is drawn only while the rings are on**; turn the rings off and it disappears with them.
 - **Compass**: N / E / S / W at the edges of the window.
-- **Traffic**: whatever `OnRadarTrackUpdate` hands over — position symbol, history dots (0–20, drawn at full strength, **never faded**), one-minute velocity vector, and a three-row label. There is **no coasting logic**: when vatSys stops updating a track, it simply is not on the chart any more.
+- **Traffic**: whatever `OnRadarTrackUpdate` hands over — position symbol, history dots (0–20, drawn at full strength, **never faded**), one-minute velocity vector, and a three-row label. There is **no coasting logic**: when vatSys stops updating a track, it simply is not on the chart any more. A track that really is this controller's is drawn with a **solid dot** in the middle; see "Handoffs and jurisdiction" below.
 - **Label rows**: `callsign` + `runway`; `type` + `wake` + `distance`; `altitude (+climb/descent arrow)` + `speed`. Altitude shows feet below 10 000 ft (rounded to the nearest 10 ft) and flight levels above; distance is whole kilometres.
 - **The runway cell follows the kind of flight**: a departure shows the runway it is leaving from, an arrival the runway it will land on, a local flight the departure runway while it is on the ground and the landing runway once airborne, and anything unrelated the landing runway.
+- **Leader line**: runs from the middle of the label to the aircraft. It only keeps clear of **actual text** (a 3 px margin around the glyphs); an empty remark row, the gaps between fields and any other blank part of the label may be crossed.
+- **REMARK is only editable inside this controller's jurisdiction**: while the flight is this controller's (including an outgoing handoff not yet accepted), clicking the bottom remark row opens the editor; once another controller has taken it over, the row is still shown but does nothing.
+
+### Handoffs and jurisdiction
+
+The symbol is a ring with a dot in the middle; the dot is smaller than the ring (4 px against 6 px), so a little gap is left between them. The transfer states are drawn like this:
+
+| State | Beam | Label | Flashes |
+| --- | --- | --- | --- |
+| **Really this controller's** (`FDR.ControllingSector` is one of this controller's sectors) | ring plus a **solid dot in the middle**, both in the crew colour (arrival / departure / local / no plan…) | crew colour | no |
+| **Another controller handing it to this controller**, not accepted yet | crew-coloured ring, with a `transnotify` dot in the middle | `transnotify` | the ring stays put and **only the dot blinks**; the label blinks too |
+| **Handed off by this controller**, not accepted yet | crew-coloured ring, **solid `transnotify` dot in the middle** | `transnotify` | no |
+| **Handed off by this controller and accepted by the receiver** | crew colour, slightly transparent, **no dot** | crew colour, slightly transparent | for the first **13 s only the label blinks** (ring, trail and vector stay put); **middle-clicking the beam** restores full opacity and stops the flash at once; after **1 minute** it returns to normal by itself |
+| Anything else (not ours, no handoff) | open ring, **completely hollow** | crew colour | no |
+
+- The test matches vatSys: `FDR.HandoffSector`'s callsign being in `MMI.SectorsControlled` means it is being handed to this controller; `FDR.ControllingSector` being in there means it is this controller's.
+- **Speed**: the state is recomputed the moment vatSys reports a plan change in `OnFDRUpdate`, and the chart is repainted at once, so it does not wait for the next radar sweep. The window's 250 ms timer also re-reads every track as a safety net, so starting or accepting a handoff shows up essentially immediately.
+- "Accepted" is inferred from a state change: the previous update still showed an outgoing handoff, and this one has the handoff gone while the controlling sector is no longer ours. The 13-second flash runs from that moment.
+- **Only the label and the centre dot blink**: the dot blinks while a handoff is coming in, and after the receiver accepts only the label blinks; the ring, the history dots and the velocity vector never blink.
+- **The ring always stays in the crew colour**: a handoff only recolours the dot in the middle and the label, and only the dot blinks.
+- The history dots and the velocity vector **never take the transfer colour and never blink**: they stay in the crew colour, fade **together with the beam and label the moment the receiver accepts** (they are dim during the flash too), and stay drawn through both halves of it. A history dot that overlaps the beacon (falls inside the ring) is hidden. A middle click only acknowledges a flight that was accepted (without it, the flight returns to normal after 1 minute anyway) — on anything else it does nothing.
+
+![The four handoff states (self-test render)](selftest/preview/preview-handoff.png)
+
+*Left to right: this controller's (crew-coloured solid dot), handed to this controller (ring steady, centre dot blinking), handed off (transnotify dot), and accepted by the receiver (65 % opaque). This is a render from the self test, not a window screenshot.*
 
 ### Colours
 
-The built-in palette is fixed and independent of the profile: background `#141414`, runway `#FFFFFF`, extension line `#808080`, marks `#333434`, reminder `#AE0404`, range rings `#545556`, ring numbers `#333434`, compass `#FFFFFF`, centre `#FFFFFF`, runway numbers `#A3A2A2`, other `#969696`, arrivals `#FAEF3B`, locals `#00B4FF`, round trips `#22B14C`, no plan `#FF9C37`, unrelated `#969696`. Only a colour changed in the menu overrides it; `Reset to profile` clears those overrides and comes back to this palette.
+The built-in palette is fixed and independent of the profile: background `#141414`, runway `#FFFFFF`, extension line `#808080`, marks `#333434`, reminder `#AE0404`, range rings `#545556`, ring numbers `#333434`, compass `#FFFFFF`, centre `#FFFFFF`, runway numbers `#A3A2A2`, other `#969696`, arrivals `#FAEF3B`, locals `#00B4FF`, round trips `#22B14C`, no plan `#FF9C37`, unrelated `#969696`, transfer notification `#FFFFFF`. Only a colour changed in the menu overrides it; `Reset to profile` clears those overrides and comes back to this palette.
 
 
 
@@ -123,6 +150,7 @@ The built-in palette is fixed and independent of the profile: background `#14141
 | `Traffic (not this airport)` | neither is — drawn **grey** |
 | `Traffic (no flight plan)` | no plan found — orange |
 | `Traffic (other)` | anything else |
+| `Traffic (transnotify)` | the transfer colour: handed to this controller, or handed off by it (default `#FFFFFF`) |
 
 The rest cover the background, runway, extension line, extension marks, reminder line, range rings, ring numbers, compass, centre marker and runway numbers.
 
@@ -159,11 +187,11 @@ Units: extensions, reminder line, mark interval and ring spacing in **kilometres
 
 ### Radial lines
 
-`Range Rings ▸ → Radial lines (0 = off, max 12)`
+`Range Rings ▸ → Radial lines (0 = off, max 20)`
 
 Bearing lines radiate from the middle of the runway system; they need the range rings to be on.
 
-- **0–12** lines (0 turns them off), one every **360 ÷ count** degrees (eight lines: 0°, 45°, 90° …);
+- **0–20** lines (0 turns them off), one every **360 ÷ count** degrees (eight lines: 0°, 45°, 90° …);
 - **length = the reach of the rings**: they run out to the **outermost** ring even when the view is zoomed in too far to show it (the excess is clipped by the window), and when the ring itself is off screen they run right out to the **window edge**;
 - each line carries its **bearing** (`000/045/090` …) at the far end: on the ring when it is on screen, pushed inwards along the line when it is not, and nudged 9 px to the right of the line so the numbers never pile up in a corner;
 - like the rings, every ring up to the last one is produced when a count is set (auto stops at the edge of the view), and rings entirely outside the window are not drawn at all (so panning stays smooth at high zoom);
@@ -187,7 +215,7 @@ powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1          # 
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # rebuild first
 ```
 
-**588 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring, extensions and marks, the reminder line, rings and spokes, label layout and overlap, the per-kind distance/runway switches, traffic colouring, menu structure and tick states, `settings.json` round trips and the migration of the older files, plus a few pixel-level checks on real renders. The README picture is `selftest\preview\preview-readme.png` (a real window screenshot); the pictures the self test renders go to `selftest\generated\`.
+**628 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring, extensions and marks, the reminder line, rings and spokes, label layout and overlap, the per-kind distance/runway switches, traffic colouring, the four handoff/jurisdiction states (solid dot, transnotify, flashing, 65 % opacity, the 1-minute auto-restore and the middle-click restore), the plan-update refresh that makes a handoff show immediately, the ring keeping its crew colour, only the label and centre dot blinking, the trail and velocity vector keeping their colour, never blinking and fading the moment the aircraft is accepted, overlap of a history dot with the beacon, the centre cross following the rings, opaque rings and radials, the leader line clearing only actual text, the REMARK being read-only on another controller's flight, menu structure and tick states, `settings.json` round trips and the migration of the older files, plus a few pixel-level checks on real renders. The README picture is `selftest\preview\preview-readme.png` (a real window screenshot); the pictures the self test renders go to `selftest\generated\`.
 
 ## 7. Layout
 
@@ -201,10 +229,12 @@ src\                        the plug-in (C# 5, no third-party dependencies)
     ChartColours.cs         the colour table and settings.json
     ValuePrompt.cs          number parsing and formatting for the menu boxes
 selftest\                   the self test (its own exe; sees the plug-in's internals)
-build.ps1                   compile into dist\
+  preview\preview-readme.png    the picture above: a real window screenshot
+  preview\preview-handoff.png   the handoff states, rendered by the self test
+  generated\                    pictures rendered by the self test (not committed)
+.gitignore                  ignores dist\, selftest\bin\, selftest\generated\
+build.ps1                   compile into dist\ (code and scripts only, never any image)
 unblock.ps1 / Unblock.cmd   clear the download mark (MOTW) on a plug-in folder
-preview\preview-readme.png   the picture above: a real window screenshot
-generated\                   pictures rendered by the self test (not committed)
 ```
 
 ## 8. Known limits
@@ -212,6 +242,16 @@ generated\                   pictures rendered by the self test (not committed)
 - Airport data comes from the profile's `Airspace.xml`; an airport without runway coordinates cannot be drawn.
 - Flight plans are looked up **by callsign** rather than taken from `RadarTrack.CoupledFDR`, so "no plan" means a genuine miss.
 - The window's position and size are vatSys's business; the plug-in does not save them.
+
+## 9. Version history
+
+### v1.6.0 (2026-10-19)
+
+- **Handoffs and jurisdiction**: a flight this controller really works gets a crew-coloured solid dot in the middle; a flight being handed to this controller keeps a steady ring and blinks only the centre dot; a flight handed off shows a `transnotify` (white `#FFFFFF`) dot; once the receiver accepts it, it is 65 % opaque, blinks for 13 s, and returns to normal after 1 minute (a middle click restores it sooner).
+- Handoff state is recomputed and repainted the moment `OnFDRUpdate` reports a plan change, with a 250 ms fallback refresh.
+- **Labels**: the leader line only keeps clear of actual text (3 px margin), so an empty REMARK row can be crossed; the REMARK of a flight owned by another controller is read-only.
+- **Chart**: range rings and radials are opaque; radials go up to 20; the centre cross appears only while the rings are on.
+- **Build**: `build.ps1` no longer produces or copies any image; `dist\` holds only the DLL/PDB and the maintenance scripts.
 
 
 

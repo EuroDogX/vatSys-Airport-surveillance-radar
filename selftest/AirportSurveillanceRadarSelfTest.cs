@@ -1256,6 +1256,15 @@ class AirportSurveillanceRadarSelfTest
                         remarkAt.X == (int)withRemark.RemarkRow.Left
                         && remarkAt.Y == (int)withRemark.RemarkRow.Top,
                         remarkAt.ToString() + " vs " + withRemark.RemarkRow.ToString());
+
+                    // A flight that another controller owns keeps its remark row but cannot be edited.
+                    withRemark.Target.ControlledByOther = true;
+                    clickAt((int)(withRemark.RemarkRow.X + 4f), (int)(withRemark.RemarkRow.Y + 3f));
+                    Check("别的管制员手上的飞机点 REMARK 无反应", remarkCalls == 1, remarkCalls + " call(s)");
+
+                    withRemark.Target.ControlledByOther = false;
+                    clickAt((int)(withRemark.RemarkRow.X + 4f), (int)(withRemark.RemarkRow.Y + 3f));
+                    Check("回到本席位管辖后 REMARK 又能编辑", remarkCalls == 2, remarkCalls + " call(s)");
                 }
 
                 // --- the remark popup sits next to the label, not in the middle of the screen
@@ -1335,49 +1344,391 @@ class AirportSurveillanceRadarSelfTest
                         remarkCalls + " call(s)");
                 }
 
-                // --- handoff flashing: two independent colours, shown on alternate phases
+                // --- handoff states: incoming blinks, outgoing waits, accepted dims
                 TrafficTarget handed = Target("HOF001", "A320", "M", "34L", "ZBAA", centre, 140, 1200, false,
                     160.0, 340.0, 3.0, new double[] { 4.0, 3.0 });
                 handed.ArrivalAirport = "ZSPD";
 
                 Color plainColour = diagram.BaseTrafficColour(handed);
+                Color notifyColour = diagram.TransNotifyColour;
 
-                // Flashing is the *label* going away for half a second and coming back; the colour of the
-                // aircraft while it shows is the handoff colour. The aircraft already on the chart are put
-                // back afterwards, so the checks below still see them.
+                Check("transnotify 默认是 #FFFFFF，并出现在颜色菜单里",
+                    notifyColour.ToArgb() == Color.FromArgb(0xFF, 0xFF, 0xFF).ToArgb()
+                    && Array.IndexOf(ChartColours.Names(), ChartColours.TrafficTransNotify) >= 0
+                    && ChartColours.Label(ChartColours.TrafficTransNotify) == "Traffic (transnotify)",
+                    notifyColour.ToString());
+
+                // The aircraft already on the chart are put back afterwards, so the checks below still
+                // see them.
                 List<TrafficTarget> kept = TrafficStore.Snapshot();
                 TrafficStore.Clear();
-                TrafficStore.Publish("hand", handed);
+                TrafficStore.Publish(handed.Key, handed);
 
-                handed.HandoffIn = true;
                 diagram.SetRange(9.0);
+
+                // The trail and the velocity vector run through the beacon; switch them off while
+                // sampling its pixels, so only the beacon itself is under test.
+                double savedVectors = diagram.VectorMinutes;
+                int savedDots = diagram.HistoryDots;
+                diagram.VectorMinutes = 0;
+                diagram.HistoryDots = 0;
+
+                PointF symbolAt = (PointF)project.Invoke(diagram, new object[] { handed.Position });
+
+                // Incoming: the ring stays put in the crew colour; the dot in the middle and the label blink.
+                handed.HandoffIn = true;
+                handed.Controlled = false;
+
                 diagram.FlashPhase = true;
                 RenderTo(diagram, new Size(900, 620), null);
                 RunwayDiagram.LabelBox shownBox = FindLabel(diagram.LastLabels, handed.Key);
-                bool shownPhase = shownBox != null && !shownBox.Hidden;
+                bool shownLabel = shownBox != null && !shownBox.Hidden
+                    && shownBox.Colour.ToArgb() == notifyColour.ToArgb();
+
+                using (Bitmap shownBitmap = RenderBitmap(diagram, new Size(900, 620)))
+                {
+                    Check("收到移交：亮的那一半，中间的点是 transnotify",
+                        PixelAt(shownBitmap, symbolAt).ToArgb() == notifyColour.ToArgb(),
+                        PixelAt(shownBitmap, symbolAt).ToString());
+                }
 
                 diagram.FlashPhase = false;
                 RenderTo(diagram, new Size(900, 620), null);
                 RunwayDiagram.LabelBox hiddenBox = FindLabel(diagram.LastLabels, handed.Key);
-                bool hiddenPhase = hiddenBox != null && hiddenBox.Hidden;
+                bool hiddenLabel = hiddenBox != null && hiddenBox.Hidden;
+                int darkRing = CountPixels(diagram, new Size(900, 620), plainColour);
 
-                Check("收到移交：标牌一半时间不画，但仍在（所以还能拖动）",
-                    shownPhase && hiddenPhase,
-                    "phase on -> " + (shownPhase ? "drawn" : "not drawn")
-                        + ", phase off -> " + (hiddenPhase ? "hidden but hittable" : "drawn"));
-                Check("收到移交的机组仍用平时的颜色（没有专门的移交色）",
-                    diagram.DrawColour(handed).ToArgb() == plainColour.ToArgb()
-                    && Array.IndexOf(ChartColours.Names(), "HandoffIn") < 0,
-                    diagram.DrawColour(handed).ToString() + " vs " + plainColour.ToString());
+                using (Bitmap hiddenBitmap = RenderBitmap(diagram, new Size(900, 620)))
+                {
+                    Check("收到移交：暗的那一半，只有中间的点消失，圆环仍亮着",
+                        hiddenLabel
+                        && PixelAt(hiddenBitmap, symbolAt).ToArgb() == diagram.BackColor.ToArgb()
+                        && darkRing > 0,
+                        "label " + (hiddenLabel ? "hidden" : "drawn")
+                            + ", centre " + PixelAt(hiddenBitmap, symbolAt).ToString()
+                            + ", crew-colour ring px " + darkRing);
+                }
 
+                Check("收到移交：标牌一半时间不画，但仍在（所以还能拖动）", shownLabel,
+                    "phase on -> " + (shownLabel ? "drawn in transnotify" : "not in transnotify"));
+                Check("收到移交：只有中间点和标牌用 transnotify，圆环和轨迹保持机组色",
+                    diagram.DrawColour(handed).ToArgb() == notifyColour.ToArgb()
+                    && diagram.BeaconRingColour(handed).ToArgb() == plainColour.ToArgb()
+                    && diagram.BeaconCoreColour(handed).ToArgb() == notifyColour.ToArgb()
+                    && diagram.TrailColour(handed).ToArgb() == plainColour.ToArgb()
+                    && RunwayDiagram.BeaconHasCore(handed),
+                    "ring " + diagram.BeaconRingColour(handed).ToString()
+                        + ", core " + diagram.BeaconCoreColour(handed).ToString());
+
+                // Outgoing, not accepted yet: transnotify dot in the middle and on the label, steady.
                 handed.HandoffIn = false;
+                handed.HandoffOut = true;
+                handed.Controlled = true;           // still ours until the receiver accepts
+                diagram.FlashPhase = true;
                 RenderTo(diagram, new Size(900, 620), null);
 
-                Check("没有移交时标牌不再消失",
-                    !RunwayDiagram.HandoffFlashActive(handed)
-                    && FindLabel(diagram.LastLabels, handed.Key) != null
-                    && diagram.DrawColour(handed).ToArgb() == plainColour.ToArgb(), null);
+                RunwayDiagram.LabelBox outgoingBox = FindLabel(diagram.LastLabels, handed.Key);
+                Check("移交出去还没接收：标牌是 transnotify、不闪",
+                    outgoingBox != null && !outgoingBox.Hidden
+                    && outgoingBox.Colour.ToArgb() == notifyColour.ToArgb()
+                    && !RunwayDiagram.HandoffFlashActive(handed),
+                    outgoingBox == null ? "no label" : outgoingBox.Colour.ToString());
 
+                Check("移交出去还没接收：外圈是机组色，中间是 transnotify 的点",
+                    RunwayDiagram.BeaconHasCore(handed)
+                    && diagram.BeaconCoreColour(handed).ToArgb() == notifyColour.ToArgb()
+                    && diagram.BeaconRingColour(handed).ToArgb() == plainColour.ToArgb(),
+                    "core " + diagram.BeaconCoreColour(handed).ToString()
+                        + ", ring " + diagram.BeaconRingColour(handed).ToString());
+                Check("移交出去还没接收：预测线和轨迹不变色",
+                    diagram.TrailColour(handed).ToArgb() == plainColour.ToArgb(),
+                    diagram.TrailColour(handed).ToString());
+
+                using (Bitmap outgoingBitmap = RenderBitmap(diagram, new Size(900, 620)))
+                {
+                    Check("移交出去还没接收：点是实心的，但离圆环留出空隙",
+                        PixelAt(outgoingBitmap, symbolAt).ToArgb() == notifyColour.ToArgb()
+                        && PixelAt(outgoingBitmap, new PointF(symbolAt.X + 3f, symbolAt.Y)).ToArgb()
+                            == notifyColour.ToArgb()
+                        && PixelAt(outgoingBitmap, new PointF(symbolAt.X + 4.4f, symbolAt.Y)).ToArgb()
+                            != notifyColour.ToArgb(),
+                        "centre " + PixelAt(outgoingBitmap, symbolAt).ToString()
+                            + ", gap " + PixelAt(outgoingBitmap, new PointF(symbolAt.X + 4.4f, symbolAt.Y)).ToString());
+                }
+
+                // Ours: the same dot, in the crew colour.
+                handed.HandoffOut = false;
+                handed.Controlled = true;
+                RenderTo(diagram, new Size(900, 620), null);
+
+                Check("本席位管辖：中间是机组色的实心点",
+                    RunwayDiagram.BeaconHasCore(handed)
+                    && diagram.BeaconCoreColour(handed).ToArgb() == plainColour.ToArgb()
+                    && diagram.DrawColour(handed).ToArgb() == plainColour.ToArgb()
+                    && RunwayDiagram.BeaconCoreRadius < RunwayDiagram.SymbolRadius,
+                    diagram.BeaconCoreColour(handed).ToString());
+
+                using (Bitmap ownedBitmap = RenderBitmap(diagram, new Size(900, 620)))
+                {
+                    Check("本席位管辖：点在中间、与圆环之间留有空隙",
+                        PixelAt(ownedBitmap, symbolAt).ToArgb() == plainColour.ToArgb()
+                        && PixelAt(ownedBitmap, new PointF(symbolAt.X + 3f, symbolAt.Y)).ToArgb()
+                            == plainColour.ToArgb()
+                        && PixelAt(ownedBitmap, new PointF(symbolAt.X + 4.4f, symbolAt.Y)).ToArgb()
+                            != plainColour.ToArgb(),
+                        PixelAt(ownedBitmap, symbolAt).ToString());
+                }
+
+                // Not ours and no handoff: completely hollow, no dot at all.
+                handed.Controlled = false;
+                RenderTo(diagram, new Size(900, 620), null);
+
+                using (Bitmap otherBitmap = RenderBitmap(diagram, new Size(900, 620)))
+                {
+                    Check("不管辖的机组：信标完全空心（连中心点也不画）",
+                        !RunwayDiagram.BeaconHasCore(handed)
+                        && PixelAt(otherBitmap, symbolAt).ToArgb() == diagram.BackColor.ToArgb()
+                        && PixelAt(otherBitmap, new PointF(symbolAt.X + 3f, symbolAt.Y)).ToArgb()
+                            == diagram.BackColor.ToArgb(),
+                        "centre " + PixelAt(otherBitmap, symbolAt).ToString()
+                            + ", inside " + PixelAt(otherBitmap, new PointF(symbolAt.X + 3f, symbolAt.Y)).ToString());
+                }
+
+                // Accepted by the receiver: flashes for 13 s, then stays slightly transparent.
+                handed.HandoffAccepted = true;
+                handed.HandoffAcceptedUtc = DateTime.UtcNow;
+                Check("对方接收：13 秒内闪烁",
+                    TrafficStore.HandoffFlashSeconds == 13.0
+                    && RunwayDiagram.HandoffFlashActive(handed) && TrafficStore.AnyHandoffFlashing(), null);
+                Check("对方接收：颜色回到机组类型（不是 transnotify）",
+                    diagram.DrawColour(handed).ToArgb() == plainColour.ToArgb(), null);
+
+                RenderTo(diagram, new Size(900, 620), null);
+                RunwayDiagram.LabelBox acceptedBox = FindLabel(diagram.LastLabels, handed.Key);
+                Check("对方接收：标牌和圆环都稍微透明，中间不画点（A=" + RunwayDiagram.HandoffDimAlpha + "）",
+                    acceptedBox != null
+                    && acceptedBox.Colour.A == RunwayDiagram.HandoffDimAlpha
+                    && acceptedBox.Colour.R == plainColour.R
+                    && acceptedBox.Colour.G == plainColour.G
+                    && acceptedBox.Colour.B == plainColour.B
+                    && diagram.BeaconRingColour(handed).A == RunwayDiagram.HandoffDimAlpha
+                    && !RunwayDiagram.BeaconHasCore(handed),
+                    acceptedBox == null ? "no label" : acceptedBox.Colour.ToString());
+
+                // Only the label blinks: the ring is drawn through both halves of the flash.
+                PointF ringAt = new PointF(symbolAt.X, symbolAt.Y - RunwayDiagram.SymbolRadius);
+                diagram.FlashPhase = true;
+                Color ringLit;
+                using (Bitmap litRing = RenderBitmap(diagram, new Size(900, 620)))
+                {
+                    ringLit = PixelAt(litRing, ringAt);
+                }
+
+                diagram.FlashPhase = false;
+                Color ringDark;
+                using (Bitmap darkBitmap = RenderBitmap(diagram, new Size(900, 620)))
+                {
+                    ringDark = PixelAt(darkBitmap, ringAt);
+                }
+
+                Check("对方接收：只有标牌闪，圆环不闪",
+                    ringLit.ToArgb() == ringDark.ToArgb()
+                    && ringLit.ToArgb() != diagram.BackColor.ToArgb(),
+                    "ring " + ringLit.ToString() + " / " + ringDark.ToString());
+
+                // Accepted: the trail and the velocity vector fade at once with the beam and label, but
+                // they stay drawn through both halves of the flash.
+                Check("对方接收：预测线和轨迹立刻一起变暗",
+                    diagram.TrailColour(handed).A == RunwayDiagram.HandoffDimAlpha,
+                    diagram.TrailColour(handed).ToString());
+
+                diagram.VectorMinutes = 1.0;
+                diagram.HistoryDots = 2;
+                PointF trailAt = (PointF)project.Invoke(diagram, new object[] { handed.History[0].Position });
+
+                diagram.FlashPhase = true;
+                Color trailLit;
+                using (Bitmap trailBitmap = RenderBitmap(diagram, new Size(900, 620)))
+                {
+                    trailLit = PixelAt(trailBitmap, trailAt);
+                }
+
+                diagram.FlashPhase = false;
+                Color trailDark;
+                using (Bitmap trailDarkBitmap = RenderBitmap(diagram, new Size(900, 620)))
+                {
+                    trailDark = PixelAt(trailDarkBitmap, trailAt);
+                }
+
+                Check("轨迹和预测线不跟着闪（两个半拍都在）",
+                    trailLit.ToArgb() == trailDark.ToArgb()
+                    && trailLit.ToArgb() != diagram.BackColor.ToArgb(),
+                    "trail " + trailLit.ToString() + " / " + trailDark.ToString());
+
+                diagram.VectorMinutes = 0;
+                diagram.HistoryDots = 0;
+
+                handed.HandoffAcceptedUtc = DateTime.UtcNow.AddSeconds(-(TrafficStore.HandoffFlashSeconds + 1.0));
+                Check("对方接收：13 秒后不再闪，但仍半透明直到中键",
+                    !RunwayDiagram.HandoffFlashActive(handed)
+                    && !TrafficStore.AnyHandoffFlashing()
+                    && RunwayDiagram.Dimmed(handed), null);
+                Check("变淡之后历史轨迹点和预测线也一起变淡",
+                    diagram.TrailColour(handed).A == RunwayDiagram.HandoffDimAlpha
+                    && diagram.TrailColour(handed).R == plainColour.R
+                    && diagram.TrailColour(handed).G == plainColour.G
+                    && diagram.TrailColour(handed).B == plainColour.B,
+                    diagram.TrailColour(handed).ToString());
+
+                handed.HandoffAcceptedUtc = DateTime.UtcNow.AddSeconds(-(TrafficStore.HandoffDimSeconds + 1.0));
+                Check("对方接收：满 1 分钟后自动恢复正常，不再透明",
+                    !RunwayDiagram.Dimmed(handed)
+                    && diagram.BeaconRingColour(handed).A == 255
+                    && diagram.TrailColour(handed).A == 255,
+                    diagram.TrailColour(handed).ToString());
+
+                // Middle click on the beam: back to normal at once, flash and all.
+                handed.HandoffAcceptedUtc = DateTime.UtcNow;
+                TrafficStore.Publish(handed.Key, handed);
+                RenderTo(diagram, new Size(900, 620), null);
+
+                int acknowledged = 0;
+                Action<TrafficTarget> onAcknowledged = delegate(TrafficTarget target)
+                {
+                    acknowledged++;
+                    TrafficStore.Acknowledge(target.Key);
+                };
+
+                diagram.HandoffAcknowledged += onAcknowledged;
+                typeof(RunwayDiagram).GetMethod("OnMouseDown", Any).Invoke(diagram, new object[]
+                {
+                    new MouseEventArgs(MouseButtons.Middle, 1,
+                        (int)Math.Round(symbolAt.X), (int)Math.Round(symbolAt.Y), 0)
+                });
+                diagram.HandoffAcknowledged -= onAcknowledged;
+
+                Check("中键点信标：立刻恢复不透明、也不再闪",
+                    acknowledged == 1
+                    && !RunwayDiagram.Dimmed(handed)
+                    && !RunwayDiagram.HandoffFlashActive(handed), acknowledged + " call(s)");
+
+                RenderTo(diagram, new Size(900, 620), null);
+                RunwayDiagram.LabelBox restoredBox = FindLabel(diagram.LastLabels, handed.Key);
+                Check("中键恢复后标牌不再透明",
+                    restoredBox != null && restoredBox.Colour.ToArgb() == plainColour.ToArgb(),
+                    restoredBox == null ? "no label" : restoredBox.Colour.ToString());
+
+                // --- the phase tracker: acceptance is only visible as the handoff disappearing
+                TrafficStore.Clear();
+                DateTime stamp;
+                Check("航迹更新：管辖中 -> Owned",
+                    TrafficStore.ObserveHandoff("TRK1", false, false, true, DateTime.UtcNow, out stamp)
+                        == TrafficStore.HandoffPhase.Owned, null);
+                Check("航迹更新：移交给本席位 -> Incoming",
+                    TrafficStore.ObserveHandoff("TRK2", true, true, false, DateTime.UtcNow, out stamp)
+                        == TrafficStore.HandoffPhase.Incoming, null);
+                Check("航迹更新：本席位移交出去 -> Outgoing",
+                    TrafficStore.ObserveHandoff("TRK3", true, false, true, DateTime.UtcNow, out stamp)
+                        == TrafficStore.HandoffPhase.Outgoing, null);
+                Check("航迹更新：移交被撤销（又归本席位）-> 回到 Owned、不留下移交状态",
+                    TrafficStore.ObserveHandoff("TRK3", false, false, true, DateTime.UtcNow, out stamp)
+                        == TrafficStore.HandoffPhase.Owned, null);
+
+                DateTime acceptedAt = DateTime.MinValue;
+                Check("航迹更新：移交消失且不再归本席位 -> Accepted",
+                    TrafficStore.ObserveHandoff("TRK4", true, false, true, DateTime.UtcNow, out stamp)
+                        == TrafficStore.HandoffPhase.Outgoing
+                    && TrafficStore.ObserveHandoff("TRK4", false, false, false, DateTime.UtcNow, out acceptedAt)
+                        == TrafficStore.HandoffPhase.Accepted
+                    && acceptedAt != DateTime.MinValue,
+                    acceptedAt.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture));
+                Check("已接收的机组一直保持在这个状态（等中键）",
+                    TrafficStore.ObserveHandoff("TRK4", false, false, false, DateTime.UtcNow, out stamp)
+                        == TrafficStore.HandoffPhase.Accepted, null);
+                Check("中键恢复之后回到普通状态",
+                    TrafficStore.Acknowledge("TRK4")
+                    && TrafficStore.ObserveHandoff("TRK4", false, false, false, DateTime.UtcNow, out stamp)
+                        == TrafficStore.HandoffPhase.Other, null);
+                Check("只对已接收的机组生效（普通机组中键无效）", !TrafficStore.Acknowledge("TRK1"), null);
+
+                Check("航迹更新：移交还在进行时不会误判成已接收",
+                    TrafficStore.ObserveHandoff("TRK6", true, false, true, DateTime.UtcNow, out stamp)
+                        == TrafficStore.HandoffPhase.Outgoing
+                    && TrafficStore.ObserveHandoff("TRK6", true, false, false, DateTime.UtcNow, out stamp)
+                        == TrafficStore.HandoffPhase.Outgoing
+                    && TrafficStore.ObserveHandoff("TRK6", false, false, false, DateTime.UtcNow, out stamp)
+                        == TrafficStore.HandoffPhase.Accepted,
+                    null);
+
+                Check("新的一次移交会清掉上一次的“已恢复”标记",
+                    TrafficStore.ObserveHandoff("TRK5", true, false, true, DateTime.UtcNow, out stamp)
+                        == TrafficStore.HandoffPhase.Outgoing
+                    && TrafficStore.ObserveHandoff("TRK5", false, false, false, DateTime.UtcNow, out stamp)
+                        == TrafficStore.HandoffPhase.Accepted
+                    && TrafficStore.Acknowledge("TRK5")
+                    && TrafficStore.ObserveHandoff("TRK5", true, false, true, DateTime.UtcNow, out stamp)
+                        == TrafficStore.HandoffPhase.Outgoing
+                    && TrafficStore.ObserveHandoff("TRK5", false, false, false, DateTime.UtcNow, out stamp)
+                        == TrafficStore.HandoffPhase.Accepted,
+                    null);
+
+                // --- plan updates drive the handoff state at once, not on the next radar sweep
+                var planFdr = new FDP2.FDR();
+                planFdr.Callsign = "NOPLAN1";
+                Check("计划更新：没有对应航迹时不伪造状态", !TrafficStore.RefreshHandoff(planFdr), null);
+                Check("计划更新：空计划直接忽略", !TrafficStore.RefreshHandoff(null), null);
+
+                TrafficStore.Clear();
+                TrafficTarget watching = Target("SYNC1", "A320", "M", "34L", "ZBAA", centre, 140, 1200, false,
+                    160.0, 340.0, 3.0, new double[] { 4.0 });
+                watching.Controlled = true;
+                TrafficStore.Publish(watching.Key, watching);
+
+                var syncFdr = new FDP2.FDR();
+                syncFdr.Callsign = "SYNC1";
+                Check("计划更新会立刻重算这条航迹（不用等下一次雷达更新）",
+                    TrafficStore.RefreshHandoff(syncFdr) && !watching.Controlled, null);
+                Check("批量重算：状态没变时不要求重画", !TrafficStore.RefreshHandoffs(), null);
+
+                // A picture of the four states side by side, for a quick look at the result.
+                TrafficStore.Clear();
+
+                TrafficTarget previewOwn = Target("OWN001", "A320", "M", "34L", "ZSPD", centre, 140, 2200, false,
+                    30.0, 30.0, 2.6, new double[] { 3.4, 3.0 });
+                previewOwn.ArrivalAirport = "ZBAA";
+                previewOwn.Controlled = true;
+
+                TrafficTarget previewIn = Target("INB001", "B738", "M", "34L", "ZBAA", centre, 160, 3100, false,
+                    90.0, 90.0, 3.4, new double[] { 4.2, 3.8 });
+                previewIn.ArrivalAirport = "ZSPD";
+                previewIn.HandoffIn = true;
+
+                TrafficTarget previewOut = Target("OUT001", "A333", "H", "34R", "ZSPD", centre, 210, 4300, false,
+                    180.0, 180.0, 2.9, new double[] { 3.7, 3.3 });
+                previewOut.ArrivalAirport = "ZSSS";
+                previewOut.Controlled = true;
+                previewOut.HandoffOut = true;
+
+                TrafficTarget previewAcc = Target("ACC001", "B77W", "H", "34L", "ZBAA", centre, 250, 6200, false,
+                    270.0, 270.0, 3.2, new double[] { 4.0, 3.6 });
+                previewAcc.ArrivalAirport = "ZSPD";
+                previewAcc.HandoffAccepted = true;
+                previewAcc.HandoffAcceptedUtc = DateTime.UtcNow.AddSeconds(-20);
+
+                TrafficStore.Publish(previewOwn.Key, previewOwn);
+                TrafficStore.Publish(previewIn.Key, previewIn);
+                TrafficStore.Publish(previewOut.Key, previewOut);
+                TrafficStore.Publish(previewAcc.Key, previewAcc);
+
+                diagram.SetRange(7.0);
+                diagram.VectorMinutes = 1.0;
+                diagram.HistoryDots = 5;
+                diagram.FlashPhase = true;
+                RenderTo(diagram, new Size(1000, 700), Path.Combine(previewDir, "preview-handoff.png"));
+
+                handed.HandoffAccepted = false;
+                diagram.VectorMinutes = savedVectors;
+                diagram.HistoryDots = savedDots;
                 TrafficStore.Clear();
                 foreach (TrafficTarget restore in kept) TrafficStore.Publish(restore.Key, restore);
                 RenderTo(diagram, new Size(900, 620), null);
@@ -1585,6 +1936,13 @@ class AirportSurveillanceRadarSelfTest
                 Check("历史轨迹点不淡出（每个点都是满色）",
                     withTrail > withoutTrail + 8,
                     "with trail " + withTrail + " px, without " + withoutTrail + " px");
+
+                Check("历史轨迹点与信标重合时隐藏",
+                    RunwayDiagram.HistoryPointHidden(new PointF(100, 100), new PointF(100, 100))
+                    && RunwayDiagram.HistoryPointHidden(new PointF(104, 103), new PointF(100, 100))
+                    && !RunwayDiagram.HistoryPointHidden(
+                        new PointF(100 + RunwayDiagram.SymbolRadius + 1, 100), new PointF(100, 100)),
+                    "radius " + RunwayDiagram.SymbolRadius);
 
                 diagram.HistoryDots = 5;
 
@@ -2777,7 +3135,7 @@ class AirportSurveillanceRadarSelfTest
                 Check("both settings can go back to auto",
                     diagram.RingCount == 0 && diagram.RingIntervalKm == 0 && diagram.RingRadiiKm().Count > 0, null);
 
-                // --- the leader line: aimed at the middle of the label, drawn only outside its frame
+                // --- the leader line: aimed at the middle of the label, clear of the text it would cross
                 PointF from;
                 PointF to;
                 var leaderBox = new RunwayDiagram.LabelBox();
@@ -2786,28 +3144,37 @@ class AirportSurveillanceRadarSelfTest
                 leaderBox.RunwayCell = RectangleF.Empty;
                 leaderBox.Symbol = new PointF(300, 120);           // straight out to the right
 
+                var leaderMiddle = new PointF(130, 120);
+
                 Check("a leader line is drawn when there is room",
                     RunwayDiagram.LeaderSegment(leaderBox, RunwayDiagram.SymbolRadius, out from, out to), null);
-                Check("线从标牌边框上出发 (it starts on the border of the label)",
-                    Math.Abs(from.X - leaderBox.Box.Right) < 0.01
-                    && Math.Abs(from.Y - (leaderBox.Box.Top + leaderBox.Box.Height / 2f)) < 0.01,
+                Check("空标牌：线从标牌正中开始 (an empty label lets the line start at its middle)",
+                    Math.Abs(from.X - leaderMiddle.X) < 0.01 && Math.Abs(from.Y - leaderMiddle.Y) < 0.01,
                     from.ToString());
 
-                var segmentMiddle = new PointF((from.X + to.X) / 2f, (from.Y + to.Y) / 2f);
-                Check("边框以内没有线 (only the part outside the frame is drawn)",
-                    !leaderBox.Box.Contains(segmentMiddle), segmentMiddle.ToString());
+                // A piece of text across the ray: the line starts just past it, with a gap.
+                leaderBox.TextCells.Add(new RectangleF(145, 110, 10, 20));
+                Check("碰到文字时从文字外侧留出空隙后开始",
+                    RunwayDiagram.LeaderSegment(leaderBox, RunwayDiagram.SymbolRadius, out from, out to)
+                    && Math.Abs(from.X - (155 + RunwayDiagram.LeaderTextGap)) < 0.01,
+                    from.ToString());
+
+                // Text elsewhere (an empty remark row, or a row the line does not cross) does not block it.
+                leaderBox.TextCells.Clear();
+                leaderBox.TextCells.Add(new RectangleF(145, 130, 10, 8));   // below the ray
+                Check("线没碰到文字时照常穿过 (text off the ray does not block the line)",
+                    RunwayDiagram.LeaderSegment(leaderBox, RunwayDiagram.SymbolRadius, out from, out to)
+                    && Math.Abs(from.X - leaderMiddle.X) < 0.01,
+                    from.ToString());
+                leaderBox.TextCells.Clear();
+
+                RunwayDiagram.LeaderSegment(leaderBox, RunwayDiagram.SymbolRadius, out from, out to);
 
                 // The line, the middle of the label and the aircraft are in a straight line.
-                var middle = new PointF(
-                    leaderBox.Box.Left + leaderBox.Box.Width / 2f,
-                    leaderBox.Box.Top + leaderBox.Box.Height / 2f);
                 double cross = (to.X - from.X) * (leaderBox.Symbol.Y - from.Y)
                     - (to.Y - from.Y) * (leaderBox.Symbol.X - from.X);
                 Check("线指向标牌正中 (the line aims at the middle of the label)",
                     Math.Abs(cross) < 0.05, cross.ToString("0.###", CultureInfo.InvariantCulture));
-                Check("线上依次是标牌正中、边框、飞机 (middle, then the border, then the aircraft)",
-                    middle.X < from.X && from.X < to.X && to.X < leaderBox.Symbol.X,
-                    middle.X + " < " + from.X + " < " + to.X);
 
                 double endDistance = Math.Sqrt((to.X - leaderBox.Symbol.X) * (to.X - leaderBox.Symbol.X)
                     + (to.Y - leaderBox.Symbol.Y) * (to.Y - leaderBox.Symbol.Y));
@@ -2815,33 +3182,37 @@ class AirportSurveillanceRadarSelfTest
                     Math.Abs(endDistance - RunwayDiagram.SymbolRadius) < 0.01,
                     endDistance.ToString("0.###", CultureInfo.InvariantCulture) + " px from the centre");
 
-                // From a corner of the screen the line still leaves through the middle of the nearest edge.
+                // With nothing in the way, the line starts at the middle whichever side the aircraft is.
                 leaderBox.Symbol = new PointF(320, 300);           // below and to the right
-                Check("from below the line leaves through the bottom edge",
+                Check("from below the line starts at the middle",
                     RunwayDiagram.LeaderSegment(leaderBox, RunwayDiagram.SymbolRadius, out from, out to)
-                    && Math.Abs(from.Y - leaderBox.Box.Bottom) < 0.01
-                    && from.X > leaderBox.Box.Left && from.X < leaderBox.Box.Right, from.ToString());
+                    && Math.Abs(from.X - leaderMiddle.X) < 0.01 && Math.Abs(from.Y - leaderMiddle.Y) < 0.01,
+                    from.ToString());
 
                 leaderBox.Symbol = new PointF(130, 40);            // above the label
-                Check("from above it leaves through the top edge",
+                Check("from above the line starts at the middle",
                     RunwayDiagram.LeaderSegment(leaderBox, RunwayDiagram.SymbolRadius, out from, out to)
-                    && Math.Abs(from.Y - leaderBox.Box.Top) < 0.01, from.ToString());
+                    && Math.Abs(from.X - leaderMiddle.X) < 0.01 && Math.Abs(from.Y - leaderMiddle.Y) < 0.01,
+                    from.ToString());
 
                 // Aircraft on top of its own label: the whole line would be inside the frame.
                 leaderBox.Symbol = new PointF(130, 120);
-                Check("飞机压在标牌上时不画线（整段都在框内）",
+                Check("飞机压在标牌上时不画线",
                     !RunwayDiagram.LeaderSegment(leaderBox, RunwayDiagram.SymbolRadius, out from, out to), null);
 
-                // An aircraft right against the frame: only the part up to the circle would be left.
+                // An aircraft right against the frame: the line may still run through the empty label.
                 leaderBox.Symbol = new PointF(164, 120);
-                Check("nothing is drawn when the label is against the circle",
-                    !RunwayDiagram.LeaderSegment(leaderBox, RunwayDiagram.SymbolRadius, out from, out to), null);
+                Check("标牌贴着圆圈时，线仍可从空心部分画到圆圈",
+                    RunwayDiagram.LeaderSegment(leaderBox, RunwayDiagram.SymbolRadius, out from, out to)
+                    && Math.Abs(to.X - (164 - RunwayDiagram.SymbolRadius)) < 0.01,
+                    from.ToString() + " -> " + to.ToString());
 
                 Check("a border crossing is measured along the ray",
-                    Math.Abs(RunwayDiagram.BorderDistance(leaderBox.Box, middle, 1.0, 0.0) - 30.0) < 0.01
-                    && Math.Abs(RunwayDiagram.BorderDistance(leaderBox.Box, middle, 0.0, -1.0) - 20.0) < 0.01
+                    Math.Abs(RunwayDiagram.BorderDistance(leaderBox.Box, leaderMiddle, 1.0, 0.0) - 30.0) < 0.01
+                    && Math.Abs(RunwayDiagram.BorderDistance(leaderBox.Box, leaderMiddle, 0.0, -1.0) - 20.0) < 0.01
                     && RunwayDiagram.BorderDistance(leaderBox.Box, new PointF(0, 0), 1.0, 0.0) == 0.0,
-                    RunwayDiagram.BorderDistance(leaderBox.Box, middle, 1.0, 0.0).ToString("0.#", CultureInfo.InvariantCulture));
+                    RunwayDiagram.BorderDistance(leaderBox.Box, leaderMiddle, 1.0, 0.0)
+                        .ToString("0.#", CultureInfo.InvariantCulture));
 
                 // Every real label must start on its own frame.
                 bool anchorsInside = true;
@@ -3362,8 +3733,8 @@ class AirportSurveillanceRadarSelfTest
                     diagram.RadialBearing(1).ToString(CultureInfo.InvariantCulture));
 
                 diagram.RadialCount = 99;
-                Check("径向线最多 12 条", diagram.RadialCount == RunwayDiagram.MaximumRadialCount
-                    && RunwayDiagram.MaximumRadialCount == 12, diagram.RadialCount.ToString(CultureInfo.InvariantCulture));
+                Check("径向线最多 20 条", diagram.RadialCount == RunwayDiagram.MaximumRadialCount
+                    && RunwayDiagram.MaximumRadialCount == 20, diagram.RadialCount.ToString(CultureInfo.InvariantCulture));
 
                 diagram.RadialCount = -3;
                 Check("负数等于关闭", diagram.RadialCount == 0, null);
@@ -3374,6 +3745,34 @@ class AirportSurveillanceRadarSelfTest
 
                 diagram.RingsVisible = true;
                 diagram.RingCount = 20;
+
+                // --- the centre cross belongs to the rings: no rings, no cross
+                Color markerColour = diagram.Palette.Get(ChartColours.CentreMarker);
+                bool trafficWasOn = diagram.ShowTraffic;
+                diagram.ShowTraffic = false;
+
+                diagram.RingsVisible = false;
+                int markerOff = CountPixels(diagram, new Size(900, 620), markerColour);
+
+                diagram.RingsVisible = true;
+                int markerOn = CountPixels(diagram, new Size(900, 620), markerColour);
+
+                diagram.ShowTraffic = trafficWasOn;
+                Check("中心点只在距离环启用时出现",
+                    markerOff == 0 && markerOn > 0,
+                    "rings off " + markerOff + " px, rings on " + markerOn + " px");
+
+                // --- the rings and the radials are drawn opaque, with no alpha
+                diagram.SetRange(5.0);
+                Color ringColour = diagram.Palette.Get(ChartColours.DistanceRing);
+                diagram.RadialCount = 0;
+                int ringOnly = CountPixels(diagram, new Size(900, 620), ringColour);
+                diagram.RadialCount = 6;
+                int withRadials = CountPixels(diagram, new Size(900, 620), ringColour);
+                Check("距离环和径向线不透明（用满色画）",
+                    ringOnly > 0 && withRadials > ringOnly,
+                    "rings " + ringOnly + " px, with radials " + withRadials + " px");
+
                 diagram.SetRange(RunwayDiagram.KilometresToNm(1.0));
                 Check("距离环一直画到最后一个（即使显示不下）", diagram.RingRadiiKm().Count == 20,
                     diagram.RingRadiiKm().Count + " ring(s)");
@@ -3386,7 +3785,7 @@ class AirportSurveillanceRadarSelfTest
                     edgeHit.ToString());
 
                 Check("菜单里有径向线条数的输入框",
-                    BoxAfter(ringsMenu, "Radial lines (0 = off, max 12)") != null, null);
+                    BoxAfter(ringsMenu, "Radial lines (0 = off, max 20)") != null, null);
 
                 diagram.RadialCount = radialBefore;
 
@@ -4649,6 +5048,28 @@ class AirportSurveillanceRadarSelfTest
     {
         if (handle == IntPtr.Zero) return 0;
         return GetWindowLong(handle, -20);
+    }
+
+    /// <summary>Paints the chart into a bitmap the caller owns, so single pixels can be sampled.</summary>
+    static Bitmap RenderBitmap(RunwayDiagram diagram, Size size)
+    {
+        var bitmap = new Bitmap(size.Width, size.Height);
+        using (Graphics graphics = Graphics.FromImage(bitmap))
+        {
+            var args = new PaintEventArgs(graphics, new Rectangle(0, 0, size.Width, size.Height));
+            typeof(RunwayDiagram).GetMethod("OnPaint", Any).Invoke(diagram, new object[] { args });
+        }
+
+        return bitmap;
+    }
+
+    /// <summary>The colour of the pixel under a chart point, or Empty when it is off the bitmap.</summary>
+    static Color PixelAt(Bitmap bitmap, PointF at)
+    {
+        int x = (int)Math.Round(at.X);
+        int y = (int)Math.Round(at.Y);
+        if (x < 0 || y < 0 || x >= bitmap.Width || y >= bitmap.Height) return Color.Empty;
+        return bitmap.GetPixel(x, y);
     }
 
     /// <summary>How many pixels of exactly this colour one paint pass puts on the chart.</summary>

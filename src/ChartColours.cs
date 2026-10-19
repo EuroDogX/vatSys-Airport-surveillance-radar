@@ -32,6 +32,7 @@ namespace Asr
         internal const string TrafficRoundTrip = "TrafficRoundTrip";
         internal const string TrafficNoPlan = "TrafficNoPlan";
         internal const string TrafficUnrelated = "TrafficUnrelated";
+        internal const string TrafficTransNotify = "TrafficTransNotify";
 
         /// <summary>Every element, in the order the menu lists them.</summary>
         private static readonly string[] order = new string[]
@@ -52,6 +53,7 @@ namespace Asr
             TrafficRoundTrip,
             TrafficNoPlan,
             TrafficUnrelated,
+            TrafficTransNotify,
         };
 
         /// <summary>
@@ -82,6 +84,10 @@ namespace Asr
             colours[TrafficNoPlan] = Color.FromArgb(0xFF, 0x9C, 0x37);
             colours[TrafficUnrelated] = Color.FromArgb(0x96, 0x96, 0x96);
 
+            // The transfer notification. White, like vatSys' own post-jurisdiction flash; the menu can
+            // override it like any other colour.
+            colours[TrafficTransNotify] = Color.FromArgb(0xFF, 0xFF, 0xFF);
+
             return colours;
         }
 
@@ -106,6 +112,7 @@ namespace Asr
                 case TrafficRoundTrip: return "Traffic (local, back here)";
                 case TrafficNoPlan: return "Traffic (no flight plan)";
                 case TrafficUnrelated: return "Traffic (not this airport)";
+                case TrafficTransNotify: return "Traffic (transnotify)";
                 default: return name;
             }
         }
