@@ -1,4 +1,4 @@
-# Airport Surveillance Radar (ASR)
+﻿# Airport Surveillance Radar (ASR)
 
 vatSys 插件：把所选机场的跑道画成一张雷达图。
 
@@ -11,7 +11,7 @@ vatSys 插件：把所选机场的跑道画成一张雷达图。
 Airport Surveillance Radar（ASR）是一个 vatSys 插件，把所选机场的跑道画成一张雷达图。它从当前
 profile 的 `Airspace.xml` 读取跑道头坐标，以跑道群中心为视图中心，绘制跑道、带刻度和距离的中线延长线、
 Reminder line、距离环、径向航向线、罗盘方位，以及机场周围的机组——三行标牌、历史轨迹点和速度预测线。
-它只画 vatSys 交给它的内容：不做断线外推、不做模拟，也不使用第二份机场数据。当前版本 v1.6.0。
+它只画 vatSys 交给它的内容：不做断线外推、不做模拟，也不使用第二份机场数据。当前版本 v1.7.0。
 
 ## 功能特性
 
@@ -21,7 +21,7 @@ Reminder line、距离环、径向航向线、罗盘方位，以及机场周围�
 - 移交与管辖的绘制：机组色实心点、`transnotify` 点、65% 不透明、13 秒闪烁和满 1 分钟自动恢复。
 - 17 项图表颜色，均可在右键菜单里改，并随设置一起存进 `settings.json`。
 - 可选跟随 Radar Switcher 的 SMR 机场与旋转角。
-- 628 项自测检查，含真实渲染的像素级检查。
+- 647 项自测检查，含真实渲染的像素级检查。
 
 ## 环境要求
 
@@ -73,15 +73,17 @@ Airport follow RS SMR          机场跟随 Radar Switcher 当前的 SMR 窗口
 ──────────────────────────────
 Extension Line             ▸   Length (km) / Marks / Mark interval (km) / Mark distances /
                                Number every (marks) / ─── / Reminder line /
-                               Reminder distance (km) / Reminder length (px)
+                               Reminder distance (km) / Reminder length (px) / ─── /
+                               Runways ▸ 16L / 34R / …（默认全开，仅本次运行有效）
 Range Rings                ▸   Show / ─── / Count (0 = auto) / Spacing km (0 = auto) / ─── /
                                Label count (0 = off, max 8) / Number every (rings) /
                                Labels rotate (deg) / Radial lines (0 = off, max 20)
-Label Fields               ▸   Callsign / Runway / Aircraft type / Wake category / Altitude /
-                               Speed / Distance
-                               ───
-                               Show distance ▸   Departures / Arrivals / Local / Other
-                               Show runway   ▸   Departures / Arrivals / Local / Other
+Label Fields               ▸   Departure / Arrival / Local / Other
+                               （每个下面：Callsign / Runway / Aircraft type / Wake category /
+                                Altitude / Speed / Distance）
+Units                      ▸   Distance ▸ nm / km
+                               Altitude ▸ ft / m
+                               Speed    ▸ kt / km/h
 Colours                    ▸   17 项颜色，每项一个 #RRGGBB 输入框
                                （清空 = 回到内置颜色）
 ──────────────────────────────
@@ -100,7 +102,9 @@ Save settings
 Reset to profile                颜色与其余设置都按插件目录下的 settings.json 重读一次（不写盘）
 ```
 
-菜单在窗口任意位置都能打开，不只是图表上。`Parallel to Screen` 只有三个预设——North Up、North Left、
+菜单在窗口任意位置都能打开，不只是图表上。菜单背景用 profile 的 `Window Backgrounds` 颜色
+（高亮项用 `Window Button Depressed`）；所有项目——标题、箭头、勾选标记和输入框——都用 profile 的
+`Interactive Text` 颜色，和 vatSys 自己的菜单一致。`Parallel to Screen` 只有三个预设——North Up、North Left、
 North Right；没有 North Down，因为跑道头朝下和朝上是同一张图，只是从另一端读。
 
 ### 鼠标与键盘
@@ -113,6 +117,7 @@ North Right；没有 North Down，因为跑道头朝下和朝上是同一张图�
 | 选机场 | 视图自动框住该机场的跑道群 |
 | 点呼号 | 打开 vatSys 自己的机组菜单 |
 | 点信标 | 在 vatSys 里选中该机组 |
+| 选中机组后按 **F6** | 打开 vatSys 自己的 **Contact Me** 菜单，与雷达/ASD 的行为一致 |
 
 窗口打开时 **360×220**，最小 **200×80**（再小就只剩标题栏了），可以随意拖大。**窗口尺寸不进设置、
 不保存**：每次启动都是 360×220，你拖出来的大小只在本次会话有效；其它设置仍由 `Save settings` 决定。
@@ -132,15 +137,19 @@ North Right；没有 North Down，因为跑道头朝下和朝上是同一张图�
   退回机场自身坐标。多跑道机场的中心点取**各条跑道中点的长度加权平均**（`Airspace.xml` 里机场自身的
   坐标落在主跑道上，不能当中心）。
 - **延长线**：从两端沿中线向外画，长度可设（km）；线上每 n 公里一个垂直刻度，可标注距离数字，
-  `Number every (marks)` 控制隔几个刻度写一次。
+  `Number every (marks)` 控制隔几个刻度写一次。`Extension Line ▸ Runways` 里每个跑道端一个开关，
+  **默认全开**；这个选择**不写入 settings.json**，只对本次运行有效。
 - **Reminder line**：在离跑道头指定距离（默认 4 km）处画一小段横向线，长度以像素计（默认 15 px）。
 - **距离环**：以机场中心为圆心的虚线圆，间距/数量可设；环上的距离数字写在若干条“辐条”上，可控制辐条
   数量、隔几个环写一次、以及整体旋转角度。距离环和径向线都用**满色（不透明）**绘制。**中心点的十字只在
   距离环启用时绘制**；关掉距离环，中心点也一起消失。
 - **罗盘**：窗口四边的 N / E / S / W 字母。
 - **机组**：`OnRadarTrackUpdate` 给什么就画什么 —— 位置信标、历史轨迹点（0–20 个，**不随时间淡出**）、
-  速度预测线、三行标牌。**不做断线外推**：机组画在 vatSys 最后一次报的位置上，超过 **30 秒**没有更新的
-  航迹会从图上消失。管辖中的机组信标中间画成**实心点**，见下面的“移交与管辖”。
+  速度预测线（从圆心开始；本席位管辖的机组，圆圈内那一段会被裁掉，只留中间的圆点）、三行标牌。**不做断线外推**：机组画在 vatSys 最后
+  一次报的位置上，超过 **30 秒**没有更新的航迹会从图上消失。**vatSys 断线时窗口里的机组立刻清空**，不必等
+  这个超时。管辖中的机组信标中间画成**实心点**，见下面的“移交与管辖”。
+- **单位**：距离、高度、速度**各自独立**选——**nm / km**、**ft / m**、**kt / km/h**。默认 km、m、km/h。
+  英制高度下 10 000 ft 以上写飞行高度层 FL；米制高度下所有高度都用米（精确到 10 m）。
 - **标牌三行**：
   1. `呼号` + `跑道`
   2. `机型` + `尾流` + `距离`
@@ -163,13 +172,13 @@ North Right；没有 North Down，因为跑道头朝下和朝上是同一张图�
 
 | 状态 | 雷达信标 | 标牌 | 闪烁 |
 | --- | --- | --- | --- |
-| **实际属于本席位管辖**（`FDR.ControllingSector` 是本席位的扇区） | 外圈 + **中间实心点**，都用机组类型色（进场 / 离场 / 本场 / 无计划…） | 机组类型色 | 否 |
+| **实际属于本席位管辖**（`FDR.ControllingSector` 是本席位的扇区，**且** `FDR.State` 为 `STATE_CONTROLLED` / CONT） | 外圈 + **中间实心点**，都用机组类型色（进场 / 离场 / 本场 / 无计划…） | 机组类型色 | 否 |
 | **别的席位移交到本席位**、尚未接收 | 圆环机组类型色；中间是 `transnotify` 点 | `transnotify` 色 | **圆环常亮，只有中间的点闪**；标牌也闪 |
 | **本席位已移交出去**、对方尚未接收 | 外圈机组类型色，**中间 `transnotify` 实心点** | `transnotify` 色 | 否 |
 | **本席位移交出去、对方已接收** | 机组类型色，半透明，**中间不画点** | 机组类型色，半透明 | 前 **13 秒只有标牌闪**（圆环、轨迹、预测线都不闪）；**中键点信标**立即恢复不透明并停止闪烁；满 **1 分钟**后也会自动恢复正常 |
 | 其它（不属于本席位，也没有移交关系） | 空心圆环，**中间不画任何东西** | 机组类型色 | 否 |
 
-自测会把上述每种状态渲染到 `selftest\generated\`。
+自测覆盖上述每种状态；加 `-Previews` 时才会把过程图渲染到 `selftest\generated\`。
 
 - 判断方式和 vatSys 一致：`FDR.HandoffSector` 的呼号落在 `MMI.SectorsControlled` 里 = 移交给本席位；
   `FDR.ControllingSector` 落在里面 = 本席位管辖。
@@ -212,7 +221,7 @@ North Right；没有 North Down，因为跑道头朝下和朝上是同一张图�
 
 | 菜单项 | 位置 | 作用 | 默认 |
 | --- | --- | --- | --- |
-| `Airport follow RS SMR` | 第一级，`Airport` 下 | 当前是 SMR 窗口时，图表自动切到它的机场（窗口名即 ICAO，如 `SMR ZSPD`） | 开 |
+| `Airport follow RS SMR` | 第一级，`Airport` 下 | 当前是 SMR 窗口时，图表自动切到它的机场（窗口名即 ICAO，如 `SMR ZSSS`） | 开 |
 | `Rotate follow RS SMR` | 第一级，`Rotate (deg)` 下 | 图表旋转角跟随 Radar Switcher 当前画面的旋转角 | 有 API 时勾选 |
 
 - 读取方式：反射 `RadarSwitcher.RadarSwitcherApi` 的 `IsSurface` / `ActiveWindowName` /
@@ -244,7 +253,8 @@ North Right；没有 North Down，因为跑道头朝下和朝上是同一张图�
 | 距离环 | **关**；间距 **10 km**、**20** 个、**1 根辐条**、起始角 135° |
 | 径向线 | **关**（0 条） |
 | 引线 / 历史轨迹 | 1.0 min / **5** 点 |
-| 标牌 | 七格全开；距离只给**到达/本场**，跑道编号给**离场/到达/本场** |
+| 标牌 | 按机组类型（Departure / Arrival / Local / Other）各七格，**默认全部显示** |
+| 单位 | 默认 **km / m / km/h**；距离、高度、速度各自独立切换 |
 | 流量 / 地面 / 罗盘 | 流量**开**、地面**关**、罗盘**关** |
 | Always on top / Start with vatSys | **关** / **开** |
 | Airport / Rotate follow RS SMR | **开** / 有 API 时**开** |
@@ -287,17 +297,18 @@ src\                          插件源码（C# 5，.NET Framework 4.0 / x86）
     ChartColours.cs               颜色表与 settings.json 读写
     ValuePrompt.cs                数值输入解析/格式化
     Properties\AssemblyInfo.cs    版本与 InternalsVisibleTo
-selftest\                     自测程序（628 项检查，无需运行中的 vatSys）
+selftest\                     自测程序（647 项检查，无需运行中的 vatSys）
     AirportSurveillanceRadarSelfTest.cs
-    run-selftest.ps1              编译并运行，渲染图输出到 selftest\generated\
+    run-selftest.ps1              编译并运行；默认不输出图片，-Previews 才写图
     preview\preview-readme.png    上面那张预览图（真实窗口截图）
 build.ps1                     一条命令构建到 dist\
 sample-settings.json          设置文件的样子（仅供参考，不会被读取）
 dist\                         构建产物（AirportSurveillanceRadar.dll / .pdb）
-selftest\generated\           自测渲染出的过程图（不进仓库）
+selftest\generated\           只有加 -Previews 才生成的过程图（不进仓库）
 ```
 
-`dist\`、`selftest\bin\`、`selftest\run\` 和 `selftest\generated\` 都是脚本生成的，不是源码。
+`dist\`、`selftest\bin\`、`selftest\run\` 都是脚本生成的；`selftest\generated\` 只在 `-Previews` 时出现。
+它们都不是源码。
 
 ## 编译
 
@@ -317,26 +328,29 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 输出 `AirportSurveillanceRadar.dll` 和 `.pdb`。构建不产生也不复制任何图片；`dist\` 里旧的 README 副本
 和任何图片都会被清掉，写出的文件还会解除“下载文件”标记（MOTW）。
 
-程序集版本是 `1.6.0.0`（`src/Properties/AssemblyInfo.cs`）；v1.6.0 的日期是 2026-10-19。
+程序集版本是 `1.7.0.0`（`src/Properties/AssemblyInfo.cs`）；v1.7.0 的日期是 2026-10-20。
 
 ### 自测
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1          # 用已有构建
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # 先重新编译
+powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Previews # 顺便写出 PNG
 ```
 
-**628 项检查**，覆盖：坐标/方位/投影与北朝上的几何、跑道中心点、延长线与刻度、Reminder line、距离环与
-辐条、标牌排布与重叠、按机组类型的距离/跑道开关、颜色分色、移交与管辖的四种状态（实心点、transnotify、
-闪烁、65% 不透明、1 分钟自动恢复与中键恢复）、计划更新驱动的即时重算、圆环始终机组色、只有标牌和中心点
-闪、轨迹点/预测线不变色不闪烁但接收后立刻同步变暗、重合轨迹点隐藏、中心点跟随距离环、距离环/径向线
-不透明、标牌引线只避开文字、别的管制员手上的 REMARK 不可编辑、菜单结构与勾选状态、`settings.json`
-读写与旧文件迁移、以及若干真实渲染的像素级检查。README 用的是 `selftest\preview\preview-readme.png`
-（一张真实窗口截图）；自测渲染出的过程图都写到 `selftest\generated\`。
+**647 项检查**，覆盖：坐标/方位/投影与北朝上的几何、跑道中心点、延长线与刻度、Reminder line、距离环与
+辐条、标牌排布与重叠、按机组类型（Departure/Arrival/Local/Other）的标牌字段开关（默认全开）、三个量度各自独立的单位切换（nm/km、ft/m、kt/km/h）、每个跑道端独立的延长线开关（默认全开、不写盘）、vatSys 断线后立刻清空窗口、颜色分色、移交与管辖的四种状态（实心点、transnotify、
+闪烁、65% 不透明、1 分钟自动恢复与中键恢复）、实际控制还要求 FDR 处于 CONT、计划更新驱动的即时重算、圆环始终机组色、只有标牌和中心点
+闪、轨迹点/预测线不变色不闪烁但接收后立刻同步变暗、管辖中的预测线在圆内裁掉只留圆点、重合轨迹点隐藏、中心点跟随
+距离环、距离环/径向线不透明、标牌引线只避开文字、别的管制员手上的 REMARK 不可编辑、**F6** 转给 vatSys 的
+Contact Me、菜单结构与勾选状态、菜单取 profile 的 Window Backgrounds 且所有项目用 Interactive Text、`settings.json`
+读写与旧文件迁移、以及若干真实渲染的像素级检查。README
+用的是 `selftest\preview\preview-readme.png`（一张真实窗口截图）；加 `-Previews` 才会把自测过程图写到
+`selftest\generated\`，普通运行不写任何图片。
 
 脚本会拿 `dist\AirportSurveillanceRadar.dll` 和一份 `vatSys.exe` 编译测试程序，然后在临时目录里运行，
 **不会启动 vatSys**。`-Rebuild` 先跑 `build.ps1`，`-SkipRun` 只编译不运行，`-RunDir` 指定临时目录，
-`-KeepRunDir` 保留它。
+`-KeepRunDir` 保留它，`-Previews` 写出过程图。
 
 ## 排障
 

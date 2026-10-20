@@ -691,6 +691,7 @@ namespace Asr
         private ToolStripMenuItem reminderLengthItem;
         private ToolStripMenuItem historyItem;
         private ToolStripMenuItem extensionRoot;
+        private ToolStripMenuItem extensionRunwaysRoot;
         private ToolStripMenuItem altitudeRoot;
         private ToolStripMenuItem ringsRoot;
         private ToolStripMenuItem ringsShowItem;
@@ -705,8 +706,16 @@ namespace Asr
         private readonly List<MenuField> menuFields = new List<MenuField>();
         private bool fillingFields;
         private ToolStripMenuItem fieldsRoot;
-        private ToolStripMenuItem distanceRoot;
-        private ToolStripMenuItem runwayRoot;
+        private ToolStripMenuItem unitsRoot;
+        private ToolStripMenuItem unitsDistanceRoot;
+        private ToolStripMenuItem unitsAltitudeRoot;
+        private ToolStripMenuItem unitsSpeedRoot;
+        private ToolStripMenuItem distanceNmItem;
+        private ToolStripMenuItem distanceKmItem;
+        private ToolStripMenuItem altitudeFeetItem;
+        private ToolStripMenuItem altitudeMetreItem;
+        private ToolStripMenuItem speedKnotsItem;
+        private ToolStripMenuItem speedKmhItem;
         private ToolStripMenuItem coloursRoot;
         private ToolStripMenuItem coloursResetItem;
         private Dictionary<string, ToolStripMenuItem> colourItems;
@@ -795,6 +804,14 @@ namespace Asr
             {
                 trafficTimer.Stop();
                 trafficTimer.Dispose();
+
+                try
+                {
+                    Network.Disconnected -= OnVatSysDisconnected;
+                }
+                catch
+                {
+                }
 
                 if (alwaysOnTopTimer != null)
                 {
@@ -984,40 +1001,62 @@ namespace Asr
             AddFieldTo(ringsRoot.DropDownItems, FieldFor("Radial lines (0 = off, max 20)"));
 
             fieldsRoot = new ToolStripMenuItem("Label Fields");
-            foreach (RunwayDiagram.LabelField field in RunwayDiagram.AllLabelFields())
-            {
-                RunwayDiagram.LabelField captured = field;
-
-                var item = new ToolStripMenuItem(RunwayDiagram.FieldName(captured));
-                item.CheckOnClick = false;
-                item.Click += delegate { ToggleLabelField(captured); };
-                fieldsRoot.DropDownItems.Add(item);
-            }
-
-            // The distance and the runway can be switched per kind of flight: a departure, an arrival, a
-            // local one, or one that is neither. The field switches above still have to be on for the cell
-            // to exist at all, so these live underneath them.
-            distanceRoot = new ToolStripMenuItem("Show distance");
-            runwayRoot = new ToolStripMenuItem("Show runway");
 
             foreach (RunwayDiagram.TrafficKind kind in RunwayDiagram.AllTrafficKinds())
             {
-                RunwayDiagram.TrafficKind capturedDistance = kind;
-                var distanceItem = new ToolStripMenuItem(RunwayDiagram.KindName(capturedDistance));
-                distanceItem.CheckOnClick = false;
-                distanceItem.Click += delegate { ToggleDistanceKind(capturedDistance); };
-                distanceRoot.DropDownItems.Add(distanceItem);
+                RunwayDiagram.TrafficKind capturedKind = kind;
+                var kindRoot = new ToolStripMenuItem(RunwayDiagram.KindMenuName(capturedKind));
 
-                RunwayDiagram.TrafficKind capturedRunway = kind;
-                var runwayItem = new ToolStripMenuItem(RunwayDiagram.KindName(capturedRunway));
-                runwayItem.CheckOnClick = false;
-                runwayItem.Click += delegate { ToggleRunwayKind(capturedRunway); };
-                runwayRoot.DropDownItems.Add(runwayItem);
+                foreach (RunwayDiagram.LabelField field in RunwayDiagram.AllLabelFields())
+                {
+                    RunwayDiagram.LabelField capturedField = field;
+
+                    var item = new ToolStripMenuItem(RunwayDiagram.FieldName(capturedField));
+                    item.CheckOnClick = false;
+                    item.Click += delegate { ToggleLabelField(capturedKind, capturedField); };
+                    kindRoot.DropDownItems.Add(item);
+                }
+
+                fieldsRoot.DropDownItems.Add(kindRoot);
             }
 
-            fieldsRoot.DropDownItems.Add(new ToolStripSeparator());
-            fieldsRoot.DropDownItems.Add(distanceRoot);
-            fieldsRoot.DropDownItems.Add(runwayRoot);
+            // The three label units are chosen one by one: distance (NM / KM), altitude (ft / m) and
+            // speed (kt / km/h). None of them drags the other two along.
+            unitsRoot = new ToolStripMenuItem("Units");
+
+            unitsDistanceRoot = new ToolStripMenuItem("Distance");
+            distanceNmItem = new ToolStripMenuItem("nm");
+            distanceKmItem = new ToolStripMenuItem("km");
+            distanceNmItem.CheckOnClick = false;
+            distanceKmItem.CheckOnClick = false;
+            distanceNmItem.Click += delegate { SetDistanceNm(true); };
+            distanceKmItem.Click += delegate { SetDistanceNm(false); };
+            unitsDistanceRoot.DropDownItems.Add(distanceNmItem);
+            unitsDistanceRoot.DropDownItems.Add(distanceKmItem);
+
+            unitsAltitudeRoot = new ToolStripMenuItem("Altitude");
+            altitudeFeetItem = new ToolStripMenuItem("ft");
+            altitudeMetreItem = new ToolStripMenuItem("m");
+            altitudeFeetItem.CheckOnClick = false;
+            altitudeMetreItem.CheckOnClick = false;
+            altitudeFeetItem.Click += delegate { SetAltitudeFeet(true); };
+            altitudeMetreItem.Click += delegate { SetAltitudeFeet(false); };
+            unitsAltitudeRoot.DropDownItems.Add(altitudeFeetItem);
+            unitsAltitudeRoot.DropDownItems.Add(altitudeMetreItem);
+
+            unitsSpeedRoot = new ToolStripMenuItem("Speed");
+            speedKnotsItem = new ToolStripMenuItem("kt");
+            speedKmhItem = new ToolStripMenuItem("km/h");
+            speedKnotsItem.CheckOnClick = false;
+            speedKmhItem.CheckOnClick = false;
+            speedKnotsItem.Click += delegate { SetSpeedKnots(true); };
+            speedKmhItem.Click += delegate { SetSpeedKnots(false); };
+            unitsSpeedRoot.DropDownItems.Add(speedKnotsItem);
+            unitsSpeedRoot.DropDownItems.Add(speedKmhItem);
+
+            unitsRoot.DropDownItems.Add(unitsDistanceRoot);
+            unitsRoot.DropDownItems.Add(unitsAltitudeRoot);
+            unitsRoot.DropDownItems.Add(unitsSpeedRoot);
 
             // Every colour on the chart: its own box, holding "#RRGGBB". An empty box means "whatever the
             // profile uses", which is also how one goes back to the profile's colour.
@@ -1154,6 +1193,12 @@ namespace Asr
             AddFieldTo(extensionRoot.DropDownItems, FieldFor("Reminder distance (km)"));
             AddFieldTo(extensionRoot.DropDownItems, FieldFor("Reminder length (px)"));
 
+            // Which runways keep their extension: one tick per runway end, all ticked by default. The
+            // parent is only a heading; it is not a switch itself.
+            extensionRunwaysRoot = new ToolStripMenuItem("Runways");
+            extensionRoot.DropDownItems.Add(new ToolStripSeparator());
+            extensionRoot.DropDownItems.Add(extensionRunwaysRoot);
+
             // --- the altitude filters, together, so the chart toggles stay readable
             AddFieldTo(altitudeRoot.DropDownItems, FieldFor("Above ft (blank = off)"));
             AddFieldTo(altitudeRoot.DropDownItems, FieldFor("Below ft (blank = off)"));
@@ -1164,6 +1209,7 @@ namespace Asr
             chartMenu.Items.Add(extensionRoot);
             chartMenu.Items.Add(ringsRoot);
             chartMenu.Items.Add(fieldsRoot);
+            chartMenu.Items.Add(unitsRoot);
             chartMenu.Items.Add(coloursRoot);
             chartMenu.Items.Add(new ToolStripSeparator());
             AddFieldTo(chartMenu.Items, FieldFor("Leader line (min)"));
@@ -1249,6 +1295,35 @@ namespace Asr
 
             // The same menu anywhere in the window, not just on the chart.
             ContextMenuStrip = chartMenu;
+            ApplyMenuTheme(chartMenu);
+
+            // vatSys dropping the network makes every aircraft on the chart stale: clear them at once.
+            try
+            {
+                Network.Disconnected += OnVatSysDisconnected;
+            }
+            catch
+            {
+            }
+        }
+
+        /// <summary>
+        /// The network went away: no aircraft on the chart is current any more, so the chart is emptied
+        /// immediately rather than waiting for the 30-second timeout.
+        /// </summary>
+        private void OnVatSysDisconnected(object sender, EventArgs e)
+        {
+            TrafficStore.Clear();
+
+            try
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+
+                BeginInvoke(new MethodInvoker(Repaint));
+            }
+            catch
+            {
+            }
         }
 
         /// <summary>The airport list — the only way in, there is no typed search any more.</summary>
@@ -1285,18 +1360,6 @@ namespace Asr
             Repaint();
         }
 
-        private void ToggleDistanceKind(RunwayDiagram.TrafficKind kind)
-        {
-            diagram.SetShowsDistance(kind, !diagram.ShowsDistance(kind));
-            Repaint();
-        }
-
-        private void ToggleRunwayKind(RunwayDiagram.TrafficKind kind)
-        {
-            diagram.SetShowsRunway(kind, !diagram.ShowsRunway(kind));
-            Repaint();
-        }
-
         private void ToggleRings()
         {
             diagram.RingsVisible = !diagram.RingsVisible;
@@ -1324,9 +1387,28 @@ namespace Asr
             return false;
         }
 
-        private void ToggleLabelField(RunwayDiagram.LabelField field)
+        private void ToggleLabelField(RunwayDiagram.TrafficKind kind, RunwayDiagram.LabelField field)
         {
-            diagram.SetLabelField(field, !diagram.ShowLabelField(field));
+            diagram.SetLabelField(kind, field, !diagram.ShowLabelField(kind, field));
+            Repaint();
+        }
+
+        /// <summary>The three label units, each chosen on its own.</summary>
+        private void SetDistanceNm(bool nauticalMiles)
+        {
+            diagram.DistanceNm = nauticalMiles;
+            Repaint();
+        }
+
+        private void SetAltitudeFeet(bool feet)
+        {
+            diagram.AltitudeFeet = feet;
+            Repaint();
+        }
+
+        private void SetSpeedKnots(bool knots)
+        {
+            diagram.SpeedKnots = knots;
             Repaint();
         }
 
@@ -1356,6 +1438,12 @@ namespace Asr
             // entry ended up under it. The state is the tick, and the detail is in the tooltip.
             extensionMarksItem.Checked = diagram.ExtensionMarksVisible;
 
+            foreach (ToolStripItem item in extensionRunwaysRoot.DropDownItems)
+            {
+                var entry = item as ToolStripMenuItem;
+                if (entry != null) entry.Checked = diagram.ExtensionVisible(entry.Text);
+            }
+
             markLabelsItem.Checked = diagram.ExtensionMarkLabels;
 
             reminderItem.Checked = diagram.ReminderLine;
@@ -1378,48 +1466,40 @@ namespace Asr
                 followRsItem.Enabled = canFollow;
                 followRsItem.Checked = followRs && canFollow;
             }
-            foreach (ToolStripItem item in fieldsRoot.DropDownItems)
+            // Label Fields: one submenu per kind of flight, each with a tick per cell.
+            foreach (ToolStripItem kindItem in fieldsRoot.DropDownItems)
             {
-                var entry = item as ToolStripMenuItem;
-                if (entry == null) continue;
-
-                foreach (RunwayDiagram.LabelField field in RunwayDiagram.AllLabelFields())
-                {
-                    if (entry.Text != RunwayDiagram.FieldName(field)) continue;
-
-                    entry.Checked = diagram.ShowLabelField(field);
-                    break;
-                }
-            }
-
-            // The per-kind switches: distance and runway, each with a tick for every kind of flight.
-            foreach (ToolStripItem item in distanceRoot.DropDownItems)
-            {
-                var entry = item as ToolStripMenuItem;
-                if (entry == null) continue;
+                var kindRoot = kindItem as ToolStripMenuItem;
+                if (kindRoot == null) continue;
 
                 foreach (RunwayDiagram.TrafficKind kind in RunwayDiagram.AllTrafficKinds())
                 {
-                    if (entry.Text != RunwayDiagram.KindName(kind)) continue;
+                    if (kindRoot.Text != RunwayDiagram.KindMenuName(kind)) continue;
 
-                    entry.Checked = diagram.ShowsDistance(kind);
+                    foreach (ToolStripItem fieldItem in kindRoot.DropDownItems)
+                    {
+                        var entry = fieldItem as ToolStripMenuItem;
+                        if (entry == null) continue;
+
+                        foreach (RunwayDiagram.LabelField field in RunwayDiagram.AllLabelFields())
+                        {
+                            if (entry.Text != RunwayDiagram.FieldName(field)) continue;
+
+                            entry.Checked = diagram.ShowLabelField(kind, field);
+                            break;
+                        }
+                    }
+
                     break;
                 }
             }
 
-            foreach (ToolStripItem item in runwayRoot.DropDownItems)
-            {
-                var entry = item as ToolStripMenuItem;
-                if (entry == null) continue;
-
-                foreach (RunwayDiagram.TrafficKind kind in RunwayDiagram.AllTrafficKinds())
-                {
-                    if (entry.Text != RunwayDiagram.KindName(kind)) continue;
-
-                    entry.Checked = diagram.ShowsRunway(kind);
-                    break;
-                }
-            }
+            distanceNmItem.Checked = diagram.DistanceNm;
+            distanceKmItem.Checked = !diagram.DistanceNm;
+            altitudeFeetItem.Checked = diagram.AltitudeFeet;
+            altitudeMetreItem.Checked = !diagram.AltitudeFeet;
+            speedKnotsItem.Checked = diagram.SpeedKnots;
+            speedKmhItem.Checked = !diagram.SpeedKnots;
 
             trafficItem.Checked = diagram.ShowTraffic;
             groundItem.Checked = diagram.ShowGround;
@@ -1490,6 +1570,34 @@ namespace Asr
             diagram.ExtensionMarksVisible = !diagram.ExtensionMarksVisible;
             extensionMarksItem.Checked = diagram.ExtensionMarksVisible;
 
+            Repaint();
+        }
+
+        /// <summary>Fills the extension Runways submenu with the current airport's runway ends.</summary>
+        private void BuildExtensionRunwayItems()
+        {
+            if (extensionRunwaysRoot == null) return;
+
+            extensionRunwaysRoot.DropDownItems.Clear();
+
+            foreach (string name in diagram.RunwayEndNames())
+            {
+                string captured = name;
+
+                var item = new ToolStripMenuItem(captured);
+                item.CheckOnClick = false;
+                item.Checked = diagram.ExtensionVisible(captured);
+                item.Click += delegate { ToggleExtensionRunway(captured); };
+                extensionRunwaysRoot.DropDownItems.Add(item);
+            }
+
+            extensionRunwaysRoot.Enabled = extensionRunwaysRoot.DropDownItems.Count > 0;
+        }
+
+        /// <summary>Turns the centreline extension beyond one runway end on or off.</summary>
+        private void ToggleExtensionRunway(string runwayEnd)
+        {
+            diagram.SetExtensionVisible(runwayEnd, !diagram.ExtensionVisible(runwayEnd));
             Repaint();
         }
 
@@ -1711,6 +1819,35 @@ namespace Asr
                 }
 
                 MMI.OpenAircraftMenu(track, PointToScreen(at), false);
+            }
+            catch (Exception ex)
+            {
+            }
+        }
+
+        /// <summary>
+        /// F6 opens vatSys' own "Contact Me" menu for the selected aircraft, exactly as the ASD does.
+        /// The menu belongs to vatSys; this window only forwards the key and the selection.
+        /// </summary>
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.F6)
+            {
+                OpenContactMe();
+                return true;
+            }
+
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        private void OpenContactMe()
+        {
+            try
+            {
+                Track selected = MMI.SelectedTrack;
+                if (selected == null || selected.GetPilot() == null) return;
+
+                MMI.OpenContactMeMenu(selected);
             }
             catch (Exception ex)
             {
@@ -1994,6 +2131,10 @@ namespace Asr
             field.Box = new TextBox();
             field.Box.Width = Math.Max(40, width);
 
+            // The menu text colour comes from the profile's Interactive Text, like every other item in
+            // the menu; the boxes use the same colour.
+            field.Box.ForeColor = ThemeColour(Colours.Identities.InteractiveText, Color.White);
+
             field.Host = new ToolStripControlHost(field.Box);
             field.Host.AutoSize = false;
             field.Host.Width = Math.Max(40, width) + 16;
@@ -2066,6 +2207,96 @@ namespace Asr
         private void FillFields()
         {
             foreach (MenuField field in menuFields) FillField(field.Key);
+        }
+
+        /// <summary>
+        /// Gives the menu the profile's own look: the background comes from Window Backgrounds, the text
+        /// from Interactive Text / Generic Text, exactly as vatSys paints its own menus. The renderer is
+        /// installed on the context menu and on every submenu it owns.
+        /// </summary>
+        private static void ApplyMenuTheme(ToolStrip strip)
+        {
+            if (strip == null) return;
+
+            if (!(strip.Renderer is ChartMenuRenderer))
+            {
+                strip.Renderer = new ChartMenuRenderer();
+                strip.BackColor = ChartMenuRenderer.MenuColour();
+            }
+
+            foreach (ToolStripItem item in strip.Items)
+            {
+                var entry = item as ToolStripMenuItem;
+                if (entry == null) continue;
+
+                ApplyMenuTheme(entry.DropDown);
+            }
+        }
+
+        /// <summary>The menu painter: vatSys' menu colours, taken from the profile.</summary>
+        private sealed class ChartMenuRenderer : ToolStripSystemRenderer
+        {
+            internal static Color MenuColour()
+            {
+                return ThemeColour(Colours.Identities.WindowBackground, SystemColors.Control);
+            }
+
+            private static Color ButtonColour()
+            {
+                return ThemeColour(Colours.Identities.WindowButtonDepressed, SystemColors.ControlDark);
+            }
+
+            private static Color TextColour()
+            {
+                // Every menu item - captions, values, arrows and check marks - uses the profile's
+                // Interactive Text colour, the same as vatSys' own menus.
+                return ThemeColour(Colours.Identities.InteractiveText, SystemColors.ControlText);
+            }
+
+            protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+            {
+                e.Graphics.Clear(MenuColour());
+            }
+
+            protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+            {
+                e.Graphics.Clear((e.Item.Selected || e.Item.Pressed) ? ButtonColour() : MenuColour());
+            }
+
+            protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+            {
+                TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, e.TextRectangle,
+                    TextColour(), e.TextFormat);
+            }
+
+            protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+            {
+                e.ArrowColor = TextColour();
+                base.OnRenderArrow(e);
+            }
+
+            protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+            {
+                Rectangle r = e.ImageRectangle;
+                if (r.IsEmpty || r.Width <= 0 || r.Height <= 0)
+                {
+                    base.OnRenderItemCheck(e);
+                    return;
+                }
+
+                using (var pen = new Pen(TextColour(), 1.8f))
+                {
+                    pen.StartCap = System.Drawing.Drawing2D.LineCap.Round;
+                    pen.EndCap = System.Drawing.Drawing2D.LineCap.Round;
+
+                    e.Graphics.DrawLines(pen, new PointF[]
+                    {
+                        new PointF(r.Left + r.Width * 0.20f, r.Top + r.Height * 0.50f),
+                        new PointF(r.Left + r.Width * 0.42f, r.Top + r.Height * 0.72f),
+                        new PointF(r.Left + r.Width * 0.82f, r.Top + r.Height * 0.26f)
+                    });
+                }
+            }
         }
 
         /// <summary>
@@ -2190,13 +2421,17 @@ namespace Asr
             // --- the rest
             diagram.VectorMinutes = 1.0;
             diagram.HistoryDots = DefaultHistoryDots;                 // 5
+            diagram.DistanceNm = false;                               // km
+            diagram.AltitudeFeet = false;                             // m
+            diagram.SpeedKnots = false;                               // km/h
             diagram.SetRange(RunwayDiagram.KilometresToNm(DefaultRangeKm));
             diagram.RotationDegrees = 0.0;
-            diagram.SetLabelFieldMask("1111111");
-
-            // Distance: arrivals and locals only. Runway designators: everything but "other".
-            diagram.DistanceKindMask = DefaultDistanceKinds;
-            diagram.RunwayKindMask = DefaultRunwayKinds;
+            // Every kind starts with every label cell showing; the per-kind switches are there to trim
+            // that down, not to impose a default subset.
+            diagram.SetKindFieldMask(RunwayDiagram.TrafficKind.Departure, "1111111");
+            diagram.SetKindFieldMask(RunwayDiagram.TrafficKind.Arrival, "1111111");
+            diagram.SetKindFieldMask(RunwayDiagram.TrafficKind.Local, "1111111");
+            diagram.SetKindFieldMask(RunwayDiagram.TrafficKind.Other, "1111111");
 
             diagram.ShowTraffic = true;
             diagram.ShowGround = false;
@@ -2217,8 +2452,6 @@ namespace Asr
         internal const double DefaultRingSpacingKm = 10.0;
         internal const int DefaultRingCount = 20;
         internal const int DefaultRingLabelCount = 1;
-        internal const int DefaultDistanceKinds = 6;      // arrivals + locals
-        internal const int DefaultRunwayKinds = 7;        // departures, arrivals, locals
         internal const int DefaultHistoryDots = 5;
         internal const double DefaultRangeKm = 15.0;
 
@@ -2251,10 +2484,14 @@ namespace Asr
             values["vector"] = diagram.VectorMinutes.ToString("0.0", CultureInfo.InvariantCulture);
             values["dots"] = diagram.HistoryDots.ToString(CultureInfo.InvariantCulture);
             values["rotation"] = diagram.RotationDegrees.ToString("0.0", CultureInfo.InvariantCulture);
+            values["unitdistance"] = diagram.DistanceNm ? "nm" : "km";
+            values["unitaltitude"] = diagram.AltitudeFeet ? "ft" : "m";
+            values["unitspeed"] = diagram.SpeedKnots ? "kt" : "kmh";
 
-            values["labelfields"] = diagram.LabelFieldMask();
-            values["distancekinds"] = diagram.DistanceKindMask.ToString(CultureInfo.InvariantCulture);
-            values["runwaykinds"] = diagram.RunwayKindMask.ToString(CultureInfo.InvariantCulture);
+            values["fieldsdep"] = diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure);
+            values["fieldsarr"] = diagram.KindFieldMask(RunwayDiagram.TrafficKind.Arrival);
+            values["fieldslocal"] = diagram.KindFieldMask(RunwayDiagram.TrafficKind.Local);
+            values["fieldsother"] = diagram.KindFieldMask(RunwayDiagram.TrafficKind.Other);
 
             values["traffic"] = diagram.ShowTraffic ? "1" : "0";
             values["ground"] = diagram.ShowGround ? "1" : "0";
@@ -2321,10 +2558,65 @@ namespace Asr
             if (TryNumber(saved, "vector", out number)) diagram.VectorMinutes = number;
             if (TryWhole(saved, "dots", out whole)) diagram.HistoryDots = whole;
             if (TryNumber(saved, "rotation", out number)) diagram.RotationDegrees = number;
+            bool perUnit = saved.ContainsKey("unitdistance") || saved.ContainsKey("unitaltitude")
+                || saved.ContainsKey("unitspeed");
 
-            if (saved.TryGetValue("labelfields", out text)) diagram.SetLabelFieldMask(text);
-            if (TryWhole(saved, "distancekinds", out whole)) diagram.DistanceKindMask = whole;
-            if (TryWhole(saved, "runwaykinds", out whole)) diagram.RunwayKindMask = whole;
+            if (perUnit)
+            {
+                if (saved.TryGetValue("unitdistance", out text))
+                    diagram.DistanceNm = string.Equals(text, "nm", StringComparison.OrdinalIgnoreCase);
+                if (saved.TryGetValue("unitaltitude", out text))
+                    diagram.AltitudeFeet = string.Equals(text, "ft", StringComparison.OrdinalIgnoreCase);
+                if (saved.TryGetValue("unitspeed", out text))
+                    diagram.SpeedKnots = string.Equals(text, "kt", StringComparison.OrdinalIgnoreCase);
+            }
+            else if (saved.TryGetValue("units", out text))
+            {
+                // Files written when one switch drove all three units.
+                bool imperial = string.Equals(text, "imperial", StringComparison.OrdinalIgnoreCase);
+                diagram.DistanceNm = imperial;
+                diagram.AltitudeFeet = imperial;
+                diagram.SpeedKnots = imperial;
+            }
+
+            bool perKindFields = saved.ContainsKey("fieldsdep") || saved.ContainsKey("fieldsarr")
+                || saved.ContainsKey("fieldslocal") || saved.ContainsKey("fieldsother");
+
+            if (perKindFields)
+            {
+                if (saved.TryGetValue("fieldsdep", out text))
+                    diagram.SetKindFieldMask(RunwayDiagram.TrafficKind.Departure, text);
+                if (saved.TryGetValue("fieldsarr", out text))
+                    diagram.SetKindFieldMask(RunwayDiagram.TrafficKind.Arrival, text);
+                if (saved.TryGetValue("fieldslocal", out text))
+                    diagram.SetKindFieldMask(RunwayDiagram.TrafficKind.Local, text);
+                if (saved.TryGetValue("fieldsother", out text))
+                    diagram.SetKindFieldMask(RunwayDiagram.TrafficKind.Other, text);
+            }
+            else
+            {
+                // Files written before the per-kind fields: one global mask, plus the old per-kind
+                // switches for the distance and the runway.
+                string global;
+                bool hasGlobal = saved.TryGetValue("labelfields", out global);
+
+                int oldDistance;
+                bool hasDistance = TryWhole(saved, "distancekinds", out oldDistance);
+
+                int oldRunway;
+                bool hasRunway = TryWhole(saved, "runwaykinds", out oldRunway);
+
+                foreach (RunwayDiagram.TrafficKind kind in RunwayDiagram.AllTrafficKinds())
+                {
+                    if (hasGlobal) diagram.SetKindFieldMask(kind, global);
+
+                    if (hasDistance && (oldDistance & (int)kind) == 0)
+                        diagram.SetLabelField(kind, RunwayDiagram.LabelField.Distance, false);
+
+                    if (hasRunway && (oldRunway & (int)kind) == 0)
+                        diagram.SetLabelField(kind, RunwayDiagram.LabelField.LandingRunway, false);
+                }
+            }
 
             if (saved.TryGetValue("traffic", out text)) diagram.ShowTraffic = text != "0";
             if (saved.TryGetValue("ground", out text)) diagram.ShowGround = text != "0";
@@ -2487,6 +2779,7 @@ namespace Asr
             if (chosen == null) return;
 
             diagram.SetAirport(chosen);
+            BuildExtensionRunwayItems();
             UpdateTitle();
 
             Repaint();

@@ -36,6 +36,7 @@ class AirportSurveillanceRadarSelfTest
     static int skipped;
     static string airspacePath;
     static string previewDir;
+    static bool writePreviews;
 
     [STAThread]
     static int Main(string[] args)
@@ -43,11 +44,29 @@ class AirportSurveillanceRadarSelfTest
         Console.WriteLine("Airport Surveillance Radar (ASR) self test");
         Console.WriteLine("========================");
 
-        airspacePath = args.Length > 0 ? args[0] : FindAirspace();
-        previewDir = args.Length > 1 ? args[1] : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "preview");
+        var positional = new List<string>();
+        foreach (string arg in args)
+        {
+            if (string.Equals(arg, "--previews", StringComparison.OrdinalIgnoreCase))
+            {
+                writePreviews = true;
+                continue;
+            }
+
+            positional.Add(arg);
+        }
+
+        airspacePath = positional.Count > 0 && positional[0].Length > 0 ? positional[0] : FindAirspace();
+        previewDir = positional.Count > 1 && positional[1].Length > 0
+            ? positional[1]
+            : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "preview");
+
+        // Without --previews nothing at all is written into the repository: the settings test still
+        // needs a scratch folder, so it gets one under %TEMP%.
+        if (!writePreviews) previewDir = Path.Combine(Path.GetTempPath(), "asr-selftest");
 
         Console.WriteLine("Airspace.xml : " + (airspacePath ?? "<not found>"));
-        Console.WriteLine("preview      : " + previewDir);
+        Console.WriteLine("previews     : " + (writePreviews ? previewDir : "off (pass --previews to write them)"));
         Console.WriteLine();
 
         Type reader = typeof(AirportInfo).Assembly.GetType("Asr.AirspaceReader", true);
@@ -592,7 +611,7 @@ class AirportSurveillanceRadarSelfTest
 
         if (airports.Count == 0) { Skip("painting", "no airports"); return; }
 
-        Directory.CreateDirectory(previewDir);
+        if (writePreviews) Directory.CreateDirectory(previewDir);
 
         // The profile's own colours, so the preview looks like the real window: outside vatSys
         // Colours.GetColour has no profile loaded and answers ControlDark for every identity.
@@ -631,9 +650,13 @@ class AirportSurveillanceRadarSelfTest
                         }
 
                         string file = Path.Combine(previewDir, "preview-" + icao + ".png");
-                        bitmap.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+                        if (writePreviews)
+                        {
+                            bitmap.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+                            Console.WriteLine("          wrote " + file);
+                        }
+
                         rendered++;
-                        Console.WriteLine("          wrote " + file);
                     }
                 }
             }
@@ -706,7 +729,7 @@ class AirportSurveillanceRadarSelfTest
             type.GetMethod("ToggleReminderLine", Any).Invoke(window, null);
             type.GetMethod("ToggleAlwaysOnTop", Any).Invoke(window, null);
             type.GetMethod("ToggleLabelField", Any).Invoke(window,
-                new object[] { RunwayDiagram.LabelField.Speed });
+                new object[] { RunwayDiagram.TrafficKind.Arrival, RunwayDiagram.LabelField.Speed });
             type.GetMethod("SetRingCount", Any).Invoke(window, new object[] { 3 });
         }
 
@@ -728,6 +751,9 @@ class AirportSurveillanceRadarSelfTest
         values["reminderlen"] = "33";
         values["compass"] = "0";
         values["dots"] = "12";
+        values["unitdistance"] = "nm";
+        values["unitaltitude"] = "ft";
+        values["unitspeed"] = "kt";
         values["openonstart"] = "0";
         values["openonstart"] = "0";
 
@@ -748,7 +774,8 @@ class AirportSurveillanceRadarSelfTest
                 && Math.Abs(diagram.ExtensionKm - 25.0) < 1e-9
                 && Math.Abs(diagram.ReminderKm - 9.0) < 1e-9
                 && Math.Abs(diagram.ReminderLengthPixels - 33.0) < 1e-9
-                && !diagram.ShowCompass && diagram.HistoryDots == 12 && !reopened.StartWithVatSys,
+                && !diagram.ShowCompass && diagram.HistoryDots == 12 && !reopened.StartWithVatSys
+                && diagram.DistanceNm && diagram.AltitudeFeet && diagram.SpeedKnots,
                 diagram.RingCount + "/" + diagram.RingIntervalKm + "/" + diagram.ExtensionMarkKm
                     + "/" + diagram.ExtensionKm + "/" + diagram.ReminderKm + "/"
                     + diagram.ReminderLengthPixels + "/" + diagram.ShowCompass + "/" + diagram.HistoryDots);
@@ -986,6 +1013,16 @@ class AirportSurveillanceRadarSelfTest
         Check("a negative speed predicts nothing", TrafficStore.PredictionNm(-100, 1) == 0, null);
         Check("a zero-minute vector is empty", TrafficStore.PredictionNm(480, 0) == 0, null);
 
+        PointF vectorStart;
+        Check("预测线从圆圈边缘开始，不从信标中心开始",
+            RunwayDiagram.PredictionStart(new PointF(100, 100), new PointF(200, 100),
+                RunwayDiagram.SymbolRadius, out vectorStart)
+            && Math.Abs(vectorStart.X - (100 + RunwayDiagram.SymbolRadius)) < 0.01
+            && Math.Abs(vectorStart.Y - 100) < 0.01
+            && !RunwayDiagram.PredictionStart(new PointF(100, 100), new PointF(103, 100),
+                RunwayDiagram.SymbolRadius, out vectorStart),
+            vectorStart.ToString());
+
         var moving = new TrafficTarget();
         moving.Callsign = "CES123";
         moving.GroundSpeedKt = 300;
@@ -1006,6 +1043,23 @@ class AirportSurveillanceRadarSelfTest
             TrafficStore.LevelText(5000, false).IndexOf("ft", StringComparison.Ordinal) < 0
             && TrafficStore.LevelText(35000, false).IndexOf("ft", StringComparison.Ordinal) < 0
             && TrafficStore.LevelText(0, true).IndexOf("ft", StringComparison.Ordinal) < 0, null);
+
+        // --- metric units: metres, km/h and kilometres
+        Check("米制高度：5000 ft → 1520 m",
+            TrafficStore.LevelText(5000, false, true) == "1520",
+            TrafficStore.LevelText(5000, false, true));
+        Check("米制高度：10000 ft 以上也换成米（35000 ft → 10670 m）",
+            TrafficStore.LevelText(35000, false, true) == "10670",
+            TrafficStore.LevelText(35000, false, true));
+        Check("米制速度：140 kt → 259 km/h",
+            new TrafficTarget { GroundSpeedKt = 140 }.SpeedTextFor(true) == "259",
+            new TrafficTarget { GroundSpeedKt = 140 }.SpeedTextFor(true));
+        Check("米制距离：km / NM 都只写数字",
+            RunwayDiagram.FormatLabelDistance(18.52, true) == "19"
+            && RunwayDiagram.FormatLabelDistance(18.52, false) == "10"
+            && RunwayDiagram.FormatLabelDistance(9.26, false) == "5.0",
+            RunwayDiagram.FormatLabelDistance(18.52, true) + " / "
+                + RunwayDiagram.FormatLabelDistance(18.52, false));
 
         // --- the destination point the vector is built from
         var origin = new Coordinate(31.0, 121.0);
@@ -1672,6 +1726,13 @@ class AirportSurveillanceRadarSelfTest
                         == TrafficStore.HandoffPhase.Accepted,
                     null);
 
+                Check("实际控制还要求 FDR 状态是 CONT",
+                    TrafficStore.ActuallyControlled(true, false, FDP2.FDR.FDRStates.STATE_CONTROLLED)
+                    && !TrafficStore.ActuallyControlled(true, false, FDP2.FDR.FDRStates.STATE_UNCONTROLLED)
+                    && !TrafficStore.ActuallyControlled(true, true, FDP2.FDR.FDRStates.STATE_CONTROLLED)
+                    && !TrafficStore.ActuallyControlled(false, false, FDP2.FDR.FDRStates.STATE_CONTROLLED),
+                    null);
+
                 // --- plan updates drive the handoff state at once, not on the next radar sweep
                 var planFdr = new FDP2.FDR();
                 planFdr.Callsign = "NOPLAN1";
@@ -1882,17 +1943,17 @@ class AirportSurveillanceRadarSelfTest
                     && diagram.KindOf(circuitFlight) == RunwayDiagram.TrafficKind.Local,
                     diagram.KindOf(elsewhere).ToString());
 
-                diagram.SetShowsDistance(RunwayDiagram.TrafficKind.Local, false);
-                Check("关掉 Local 的距离不影响 Other",
-                    !diagram.ShowsDistance(RunwayDiagram.TrafficKind.Local)
-                    && diagram.ShowsDistance(RunwayDiagram.TrafficKind.Other), null);
-                diagram.SetShowsDistance(RunwayDiagram.TrafficKind.Local, true);
+                diagram.SetLabelField(RunwayDiagram.TrafficKind.Local, RunwayDiagram.LabelField.Distance, false);
+                Check("关掉 LOCAL 的距离不影响 OTHER",
+                    !diagram.ShowLabelField(RunwayDiagram.TrafficKind.Local, RunwayDiagram.LabelField.Distance)
+                    && diagram.ShowLabelField(RunwayDiagram.TrafficKind.Other, RunwayDiagram.LabelField.Distance), null);
+                diagram.SetLabelField(RunwayDiagram.TrafficKind.Local, RunwayDiagram.LabelField.Distance, true);
 
-                diagram.SetShowsRunway(RunwayDiagram.TrafficKind.Other, false);
-                Check("关掉 Other 的跑道不影响 Local",
-                    !diagram.ShowsRunway(RunwayDiagram.TrafficKind.Other)
-                    && diagram.ShowsRunway(RunwayDiagram.TrafficKind.Local), null);
-                diagram.SetShowsRunway(RunwayDiagram.TrafficKind.Other, true);
+                diagram.SetLabelField(RunwayDiagram.TrafficKind.Other, RunwayDiagram.LabelField.LandingRunway, false);
+                Check("关掉 OTHER 的跑道不影响 LOCAL",
+                    !diagram.ShowLabelField(RunwayDiagram.TrafficKind.Other, RunwayDiagram.LabelField.LandingRunway)
+                    && diagram.ShowLabelField(RunwayDiagram.TrafficKind.Local, RunwayDiagram.LabelField.LandingRunway), null);
+                diagram.SetLabelField(RunwayDiagram.TrafficKind.Other, RunwayDiagram.LabelField.LandingRunway, true);
                 Check("本场机在地面上显示起飞跑道",
                     diagram.RunwayText(circuitFlight, diagram.KindOf(circuitFlight)) == "34L",
                     diagram.RunwayText(circuitFlight, diagram.KindOf(circuitFlight)));
@@ -1902,23 +1963,25 @@ class AirportSurveillanceRadarSelfTest
                     diagram.RunwayText(circuitFlight, diagram.KindOf(circuitFlight)) == "16R",
                     diagram.RunwayText(circuitFlight, diagram.KindOf(circuitFlight)));
 
-                // Every kind has its own switches for the runway cell and for the distance.
-                diagram.SetShowsRunway(RunwayDiagram.TrafficKind.Departure, false);
+                // Every kind has its own switch for every cell.
+                diagram.SetLabelField(RunwayDiagram.TrafficKind.Departure, RunwayDiagram.LabelField.LandingRunway, false);
                 Check("关掉离场的跑道不影响进场",
                     diagram.RunwayText(outbound, diagram.KindOf(outbound)) == null
                     && diagram.RunwayText(inboundFlight, diagram.KindOf(inboundFlight)) == "16R", null);
-                diagram.SetShowsRunway(RunwayDiagram.TrafficKind.Departure, true);
+                diagram.SetLabelField(RunwayDiagram.TrafficKind.Departure, RunwayDiagram.LabelField.LandingRunway, true);
 
-                diagram.SetShowsDistance(RunwayDiagram.TrafficKind.Arrival, false);
-                Check("距离也能按离场/进场/本场分开关",
-                    diagram.ShowsDistance(RunwayDiagram.TrafficKind.Arrival) == false
-                    && diagram.ShowsDistance(RunwayDiagram.TrafficKind.Departure)
-                    && diagram.ShowsDistance(RunwayDiagram.TrafficKind.Local), null);
-                diagram.SetShowsDistance(RunwayDiagram.TrafficKind.Arrival, true);
+                diagram.SetLabelField(RunwayDiagram.TrafficKind.Arrival, RunwayDiagram.LabelField.Distance, false);
+                Check("距离也能按机组类型分开关",
+                    diagram.ShowLabelField(RunwayDiagram.TrafficKind.Arrival, RunwayDiagram.LabelField.Distance) == false
+                    && diagram.ShowLabelField(RunwayDiagram.TrafficKind.Departure, RunwayDiagram.LabelField.Distance)
+                    && diagram.ShowLabelField(RunwayDiagram.TrafficKind.Local, RunwayDiagram.LabelField.Distance), null);
+                diagram.SetLabelField(RunwayDiagram.TrafficKind.Arrival, RunwayDiagram.LabelField.Distance, true);
 
-                Check("四类开关的掩码能存能取",
-                    diagram.DistanceKindMask == 15 && diagram.RunwayKindMask == 15,
-                    diagram.DistanceKindMask + "/" + diagram.RunwayKindMask);
+                Check("每类的字段掩码能存能取",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "1111111"
+                    && diagram.KindFieldMask(RunwayDiagram.TrafficKind.Other) == "1111111",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) + "/"
+                        + diagram.KindFieldMask(RunwayDiagram.TrafficKind.Other));
                 // --- the history dots are painted at full strength: they do not fade with age
                 TrafficTarget trailing = Target("TR0001", "A320", "M", "34L", "ZSPD", centre, 90, 5000, false,
                     120.0, 300.0, 0.0, new double[] { 6.0, 5.0, 4.0, 3.0, 2.0 });
@@ -1945,6 +2008,78 @@ class AirportSurveillanceRadarSelfTest
                     "radius " + RunwayDiagram.SymbolRadius);
 
                 diagram.HistoryDots = 5;
+
+                // --- the velocity vector starts on the circle, not at the beacon centre
+                TrafficStore.Clear();
+                TrafficTarget vectorTarget = Target("VEC001", "A320", "M", "34L", "ZBAA", centre, 480, 5000, false,
+                    90.0, 90.0, 3.0, new double[] { 4.0 });
+                TrafficStore.Publish(vectorTarget.Key, vectorTarget);
+
+                diagram.SetRange(8.0);
+                diagram.RotationDegrees = 0;
+                diagram.HistoryDots = 0;
+                diagram.SetLabelOffset(vectorTarget.Key, new PointF(0f, 150f));
+
+                diagram.VectorMinutes = 1.0;
+                RenderTo(diagram, new Size(900, 620), null);
+                PointF vectorSymbol = (PointF)project.Invoke(diagram, new object[] { vectorTarget.Position });
+
+                // Under this controller's jurisdiction: the part of the vector inside the circle is
+                // clipped, leaving only the dot.
+                vectorTarget.Controlled = true;
+
+                Color dotPixel;
+                Color gapOn;
+                Color outsideOn;
+                using (Bitmap vectorOn = RenderBitmap(diagram, new Size(900, 620)))
+                {
+                    dotPixel = PixelAt(vectorOn, new PointF(vectorSymbol.X + 3f, vectorSymbol.Y));
+                    gapOn = PixelAt(vectorOn, new PointF(vectorSymbol.X + 4.2f, vectorSymbol.Y));
+                    outsideOn = PixelAt(vectorOn, new PointF(vectorSymbol.X + 10f, vectorSymbol.Y));
+                }
+
+                diagram.VectorMinutes = 0;
+                RenderTo(diagram, new Size(900, 620), null);
+                Color gapOff;
+                Color outsideOff;
+                using (Bitmap vectorOff = RenderBitmap(diagram, new Size(900, 620)))
+                {
+                    gapOff = PixelAt(vectorOff, new PointF(vectorSymbol.X + 4.2f, vectorSymbol.Y));
+                    outsideOff = PixelAt(vectorOff, new PointF(vectorSymbol.X + 10f, vectorSymbol.Y));
+                }
+
+                Check("管辖中的机组：圆圈内预测线清除，只留圆点",
+                    dotPixel.ToArgb() == diagram.BaseTrafficColour(vectorTarget).ToArgb()
+                    && gapOn.ToArgb() == gapOff.ToArgb()
+                    && outsideOn.ToArgb() != outsideOff.ToArgb(),
+                    "dot " + dotPixel.ToString() + ", gap " + gapOn.ToString() + " vs " + gapOff.ToString()
+                        + ", outside " + outsideOn.ToString() + " vs " + outsideOff.ToString());
+
+                // Not controlled: the vector starts at the centre, as vatSys draws it.
+                vectorTarget.Controlled = false;
+                diagram.VectorMinutes = 1.0;
+                RenderTo(diagram, new Size(900, 620), null);
+                Color freeGapOn;
+                using (Bitmap vectorOn = RenderBitmap(diagram, new Size(900, 620)))
+                {
+                    freeGapOn = PixelAt(vectorOn, new PointF(vectorSymbol.X + 4.2f, vectorSymbol.Y));
+                }
+
+                diagram.VectorMinutes = 0;
+                RenderTo(diagram, new Size(900, 620), null);
+                Color freeGapOff;
+                using (Bitmap vectorOff = RenderBitmap(diagram, new Size(900, 620)))
+                {
+                    freeGapOff = PixelAt(vectorOff, new PointF(vectorSymbol.X + 4.2f, vectorSymbol.Y));
+                }
+
+                Check("不归本席位时：预测线从圆心开始",
+                    freeGapOn.ToArgb() != freeGapOff.ToArgb(),
+                    "gap " + freeGapOn.ToString() + " vs " + freeGapOff.ToString());
+
+                diagram.VectorMinutes = 1.0;
+                diagram.HistoryDots = 5;
+                diagram.ClearLabelOffset(vectorTarget.Key);
 
                 // --- one picture for the README: the default look, with a handful of aircraft on it
                 TrafficStore.Clear();
@@ -2075,13 +2210,22 @@ class AirportSurveillanceRadarSelfTest
                 }
 
                 // --- which cells the labels show
-                Check("every cell is on by default", diagram.LabelFieldMask() == "1111111", diagram.LabelFieldMask());
+                Action<RunwayDiagram.LabelField, bool> setFieldEverywhere =
+                    delegate(RunwayDiagram.LabelField field, bool visible)
+                {
+                    foreach (RunwayDiagram.TrafficKind kind in RunwayDiagram.AllTrafficKinds())
+                        diagram.SetLabelField(kind, field, visible);
+                };
+
+                Check("every cell is on by default",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "1111111",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure));
                 Check("the distance row is one of the fields",
                     RunwayDiagram.AllLabelFields().Length == 7, RunwayDiagram.AllLabelFields().Length + " field(s)");
 
                 // The distance rides in the wake row now: the label keeps its three rows, and with a
                 // short callsign that row is the widest one, so dropping the distance narrows the label.
-                diagram.SetLabelField(RunwayDiagram.LabelField.Distance, false);
+                setFieldEverywhere(RunwayDiagram.LabelField.Distance, false);
                 RenderTo(diagram, new Size(900, 620), null);
 
                 RunwayDiagram.LabelBox withoutDistance = FindLabel(diagram.LastLabels, "CCA1501");
@@ -2093,11 +2237,11 @@ class AirportSurveillanceRadarSelfTest
 
                 TrafficStore.Publish("short", Target("BAW1", "A388", "H", "34L", "ZBAA", centre, 200, 35000, false,
                     160.0, 340.0, 3.0, new double[] { 4.0, 3.0 }));
-                diagram.SetLabelField(RunwayDiagram.LabelField.Distance, true);
+                setFieldEverywhere(RunwayDiagram.LabelField.Distance, true);
                 RenderTo(diagram, new Size(900, 620), null);
                 RunwayDiagram.LabelBox shortWith = FindLabel(diagram.LastLabels, "BAW1");
 
-                diagram.SetLabelField(RunwayDiagram.LabelField.Distance, false);
+                setFieldEverywhere(RunwayDiagram.LabelField.Distance, false);
                 RenderTo(diagram, new Size(900, 620), null);
                 RunwayDiagram.LabelBox shortWithout = FindLabel(diagram.LastLabels, "BAW1");
 
@@ -2106,10 +2250,10 @@ class AirportSurveillanceRadarSelfTest
                     && shortWithout.Box.Width < shortWith.Box.Width - 4,
                     (shortWithout == null ? "-" : shortWithout.Box.Width.ToString("0")) + " vs "
                         + (shortWith == null ? "-" : shortWith.Box.Width.ToString("0")) + " px wide");
-                diagram.SetLabelField(RunwayDiagram.LabelField.Distance, true);
+                setFieldEverywhere(RunwayDiagram.LabelField.Distance, true);
 
-                diagram.SetLabelField(RunwayDiagram.LabelField.Type, false);
-                diagram.SetLabelField(RunwayDiagram.LabelField.Wake, false);
+                setFieldEverywhere(RunwayDiagram.LabelField.Type, false);
+                setFieldEverywhere(RunwayDiagram.LabelField.Wake, false);
                 RenderTo(diagram, new Size(900, 620), null);
 
                 RunwayDiagram.LabelBox withoutType = FindLabel(diagram.LastLabels, "CCA1501");
@@ -2118,13 +2262,15 @@ class AirportSurveillanceRadarSelfTest
                     && withoutType.Box.Height < fullLabel.Box.Height - 4,
                     (withoutType == null ? "-" : withoutType.Box.Height.ToString("0")) + " vs "
                         + (fullLabel == null ? "-" : fullLabel.Box.Height.ToString("0")) + " px");
-                Check("the fields are remembered as a mask", diagram.LabelFieldMask() == "1100111",
-                    diagram.LabelFieldMask());
+                Check("the fields are remembered as a mask",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "1100111",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure));
 
-                diagram.SetLabelField(RunwayDiagram.LabelField.Type, true);
-                diagram.SetLabelField(RunwayDiagram.LabelField.Wake, true);
-                Check("turning them back on restores the mask", diagram.LabelFieldMask() == "1111111",
-                    diagram.LabelFieldMask());
+                setFieldEverywhere(RunwayDiagram.LabelField.Type, true);
+                setFieldEverywhere(RunwayDiagram.LabelField.Wake, true);
+                Check("turning them back on restores the mask",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "1111111",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure));
 
                 // --- the range is remembered, so the wheel always moves
                 diagram.SetAirport(zspd);
@@ -2292,10 +2438,14 @@ class AirportSurveillanceRadarSelfTest
 
                 // With nothing else showing, the altitude is the widest cell and the mark does widen the
                 // label — which is why it is measured with the text rather than drawn on the side.
-                foreach (RunwayDiagram.LabelField cell in RunwayDiagram.AllLabelFields())
+                foreach (RunwayDiagram.TrafficKind kind in RunwayDiagram.AllTrafficKinds())
                 {
-                    diagram.SetLabelField(cell, cell == RunwayDiagram.LabelField.Callsign
-                        || cell == RunwayDiagram.LabelField.Altitude);
+                    foreach (RunwayDiagram.LabelField cell in RunwayDiagram.AllLabelFields())
+                    {
+                        diagram.SetLabelField(kind, cell,
+                            cell == RunwayDiagram.LabelField.Callsign
+                            || cell == RunwayDiagram.LabelField.Altitude);
+                    }
                 }
 
                 RenderTo(diagram, new Size(900, 620), null);
@@ -2308,8 +2458,11 @@ class AirportSurveillanceRadarSelfTest
                         + " vs "
                         + (onlyLevel == null ? "-" : onlyLevel.Box.Width.ToString("0.#", CultureInfo.InvariantCulture)));
 
-                foreach (RunwayDiagram.LabelField cell in RunwayDiagram.AllLabelFields())
-                    diagram.SetLabelField(cell, true);
+                foreach (RunwayDiagram.TrafficKind kind in RunwayDiagram.AllTrafficKinds())
+                {
+                    foreach (RunwayDiagram.LabelField cell in RunwayDiagram.AllLabelFields())
+                        diagram.SetLabelField(kind, cell, true);
+                }
 
                 TrafficStore.Clear();
 
@@ -3370,6 +3523,13 @@ class AirportSurveillanceRadarSelfTest
                 diagram.Width == window.ClientSize.Width && diagram.Height == window.ClientSize.Height,
                 diagram.Size.ToString() + " in " + window.ClientSize.ToString());
 
+            // F6 is vatSys' Contact Me key; the window handles it and forwards to MMI.
+            MethodInfo processKey = typeof(RunwayWindow).GetMethod("ProcessCmdKey", Any);
+            Message message = Message.Create(IntPtr.Zero, 0, IntPtr.Zero, IntPtr.Zero);
+            bool contactMeHandled = processKey != null
+                && (bool)processKey.Invoke(window, new object[] { message, Keys.F6 });
+            Check("F6 调出 vatSys 的 Contact Me（按键被处理）", contactMeHandled, null);
+
             Check("the window loaded every airport", airports.Count > 0, airports.Count + " airport(s)");
             Check("ZSPD is in the data", Find(airports, "ZSPD") != null, null);
 
@@ -3558,8 +3718,8 @@ class AirportSurveillanceRadarSelfTest
                     NormaliseRotation(-20.0) == 340.0 && NormaliseRotation(370.0) == 10.0
                     && NormaliseRotation(0.0) == 0.0 && NormaliseRotation(360.0) == 0.0,
                     NormaliseRotation(-20.0).ToString(CultureInfo.InvariantCulture));
-                Check("the menu has the twenty-seven entries",
-                    menu.Items.Count == 27, menu.Items.Count + " item(s)");
+                Check("the menu has the twenty-eight entries",
+                    menu.Items.Count == 28, menu.Items.Count + " item(s)");
 
                 // Always on top and Start with vatSys have a section of their own, between separators.
                 int alwaysIndex = -1;
@@ -3571,25 +3731,20 @@ class AirportSurveillanceRadarSelfTest
                 }
 
 
-                // Both live under Label Fields, with a switch for each of the four kinds of flight.
-                var distanceKindsMenu = MenuNamed(menu, "Show distance") as ToolStripMenuItem;
-                var runwayKindsMenu = MenuNamed(menu, "Show runway") as ToolStripMenuItem;
+                // Label Fields is one submenu per kind of flight: DEP, ARR, LOCAL, OTHER.
+                var labelFieldsMenu = MenuNamed(menu, "Label Fields") as ToolStripMenuItem;
+                Check("Label Fields 下是 Departure / Arrival / Local / Other 四个子菜单",
+                    labelFieldsMenu != null
+                    && labelFieldsMenu.DropDownItems.Count == 4
+                    && MenuNamed(labelFieldsMenu, "Departure") != null
+                    && MenuNamed(labelFieldsMenu, "Arrival") != null
+                    && MenuNamed(labelFieldsMenu, "Local") != null
+                    && MenuNamed(labelFieldsMenu, "Other") != null,
+                    labelFieldsMenu == null ? "no Label Fields" : labelFieldsMenu.DropDownItems.Count + " entry(ies)");
 
-                Check("距离和跑道各有四个分类开关，并且挂在 Label Fields 下面",
-                    distanceKindsMenu != null && distanceKindsMenu.DropDownItems.Count == 4
-                    && runwayKindsMenu != null && runwayKindsMenu.DropDownItems.Count == 4
-                    && ((ToolStripMenuItem)MenuNamed(menu, "Label Fields")).DropDownItems.Contains(distanceKindsMenu)
-                    && ((ToolStripMenuItem)MenuNamed(menu, "Label Fields")).DropDownItems.Contains(runwayKindsMenu),
-                    "distance " + (distanceKindsMenu == null ? "-" : distanceKindsMenu.DropDownItems.Count.ToString())
-                        + ", runway " + (runwayKindsMenu == null ? "-" : runwayKindsMenu.DropDownItems.Count.ToString()));
-
-                Check("Local 和 Other 是分开的两项",
-                    distanceKindsMenu != null
-                    && MenuNamed(distanceKindsMenu, "Local") != null
-                    && MenuNamed(distanceKindsMenu, "Other") != null
-                    && runwayKindsMenu != null
-                    && MenuNamed(runwayKindsMenu, "Local") != null
-                    && MenuNamed(runwayKindsMenu, "Other") != null, null);
+                Check("原来的 Show distance / Show runway 已删除",
+                    MenuNamed(menu, "Show distance") == null
+                    && MenuNamed(menu, "Show runway") == null, null);
                 Check("菜单里有 Save settings",
                     MenuNamed(menu, "Save settings") != null, null);
                 Check("Airport 只是子菜单标题（不再显示 ICAO，也不能输入）",
@@ -3622,15 +3777,39 @@ class AirportSurveillanceRadarSelfTest
 
                 var extensionMenu = SubmenuNamed(menu, "Extension Line");
                 Check("Extension 子菜单把延长线相关的都收在一起",
-                    extensionMenu != null && extensionMenu.DropDownItems.Count == 14
+                    extensionMenu != null && extensionMenu.DropDownItems.Count == 16
                     && BoxAfter(extensionMenu, "Length (km)") != null
                     && BoxAfter(extensionMenu, "Mark interval (km)") != null
                     && BoxAfter(extensionMenu, "Number every (marks)") != null
                     && BoxAfter(extensionMenu, "Reminder distance (km)") != null
                     && BoxAfter(extensionMenu, "Reminder length (px)") != null
                     && MenuNamed(extensionMenu, "Marks") != null
-                    && MenuStartingWith(extensionMenu, "Reminder line") != null,
+                    && MenuStartingWith(extensionMenu, "Reminder line") != null
+                    && MenuNamed(extensionMenu, "Runways") != null,
                     extensionMenu == null ? "no submenu" : extensionMenu.DropDownItems.Count + " entry(ies)");
+
+                // --- Extension Line ▸ Runways: one switch per runway end, all on, session only
+                var extensionRunways = MenuNamed(extensionMenu, "Runways") as ToolStripMenuItem;
+                type.GetMethod("SelectAirport", Any).Invoke(window, new object[] { "ZSPD" });
+
+                Check("Runways 列出当前机场的每个跑道端",
+                    extensionRunways != null
+                    && extensionRunways.DropDownItems.Count == diagram.RunwayEndNames().Count
+                    && extensionRunways.DropDownItems.Count > 0,
+                    extensionRunways == null ? "no submenu"
+                        : extensionRunways.DropDownItems.Count + " entry(ies)");
+                Check("每个跑道端的延长线默认全开",
+                    extensionRunways != null && AllChecked(extensionRunways), null);
+
+                string firstEnd = diagram.RunwayEndNames()[0];
+                type.GetMethod("ToggleExtensionRunway", Any).Invoke(window, new object[] { firstEnd });
+                type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
+                var firstEndItem = MenuNamed(extensionRunways, firstEnd) as ToolStripMenuItem;
+                Check("关掉一个跑道端只影响它自己的延长线",
+                    !diagram.ExtensionVisible(firstEnd)
+                    && firstEndItem != null && !firstEndItem.Checked
+                    && diagram.ExtensionVisible(diagram.RunwayEndNames()[1]), null);
+                type.GetMethod("ToggleExtensionRunway", Any).Invoke(window, new object[] { firstEnd });
 
                 var altitudeMenu = SubmenuNamed(menu, "Altitude filter");
                 Check("Altitude filter 子菜单里是两个高度框",
@@ -4862,9 +5041,13 @@ class AirportSurveillanceRadarSelfTest
                 Check("输入框本身也跟着菜单底色（不再留系统灰）",
                     ringBox != null && ringBox.BackColor.ToArgb() == menuColour.ToArgb(),
                     ringBox == null ? "-" : ringBox.BackColor + " on " + menuColour);
-                Check("菜单底色不是系统的 Control 灰（说明真的采到了渲染出来的颜色）",
-                    menuColour.ToArgb() != SystemColors.Control.ToArgb(),
-                    menuColour.ToString() + " vs " + SystemColors.Control);
+                Check("右键菜单输入框的字体取 InteractiveText",
+                    ringBox != null
+                    && ringBox.ForeColor.ToArgb() == Colours.GetColour(Colours.Identities.InteractiveText).ToArgb(),
+                    ringBox == null ? "-" : ringBox.ForeColor.ToString());
+                Check("右键菜单背景取 profile 的 Window Backgrounds",
+                    menuColour.ToArgb() == Colours.GetColour(Colours.Identities.WindowBackground).ToArgb(),
+                    menuColour.ToString() + " vs " + Colours.GetColour(Colours.Identities.WindowBackground));
 
                 // --- the compass can be switched off
                 var compassToggle = MenuNamed(menu, "Compass") as ToolStripMenuItem;
@@ -4883,25 +5066,106 @@ class AirportSurveillanceRadarSelfTest
                 type.GetMethod("ToggleCompass", Any).Invoke(window, null);
                 Check("再点一下又关掉", !diagram.ShowCompass, null);
 
-                // --- which label cells are shown
+                // --- which label cells are shown, per kind of flight
                 var fields = SubmenuNamed(menu, "Label Fields");
-                Check("Label Fields lists every cell, then the two per-kind submenus",
-                    fields.DropDownItems.Count == RunwayDiagram.AllLabelFields().Length + 3
-                    && CountToggles(fields) == RunwayDiagram.AllLabelFields().Length,
-                    fields.DropDownItems.Count + " entry(ies), " + CountToggles(fields) + " cell switch(es)");
-                Check("every label cell starts visible", diagram.LabelFieldMask() == "1111111",
-                    diagram.LabelFieldMask());
-                Check("the fields submenu is all ticked", AllChecked(fields), null);
+                Check("Label Fields 是四类机组各一个子菜单",
+                    fields != null && fields.DropDownItems.Count == 4,
+                    fields == null ? "no submenu" : fields.DropDownItems.Count + " entry(ies)");
+
+                bool everyKindHasAllCells = true;
+                foreach (ToolStripItem item in fields.DropDownItems)
+                {
+                    var kindRoot = item as ToolStripMenuItem;
+                    if (kindRoot == null || CountToggles(kindRoot) != RunwayDiagram.AllLabelFields().Length)
+                        everyKindHasAllCells = false;
+                }
+                Check("每类下面都有七个字段开关", everyKindHasAllCells, null);
+
+                Check("每类的默认字段掩码：全部显示",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "1111111"
+                    && diagram.KindFieldMask(RunwayDiagram.TrafficKind.Arrival) == "1111111"
+                    && diagram.KindFieldMask(RunwayDiagram.TrafficKind.Local) == "1111111"
+                    && diagram.KindFieldMask(RunwayDiagram.TrafficKind.Other) == "1111111",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) + "/"
+                        + diagram.KindFieldMask(RunwayDiagram.TrafficKind.Arrival) + "/"
+                        + diagram.KindFieldMask(RunwayDiagram.TrafficKind.Local) + "/"
+                        + diagram.KindFieldMask(RunwayDiagram.TrafficKind.Other));
 
                 type.GetMethod("ToggleLabelField", Any).Invoke(window,
-                    new object[] { RunwayDiagram.LabelField.Wake });
-                Check("unticking one cell hides it", !diagram.ShowLabelField(RunwayDiagram.LabelField.Wake), null);
-                Check("the other cells stay", diagram.ShowLabelField(RunwayDiagram.LabelField.Callsign), null);
-                Check("the setting is written back", diagram.LabelFieldMask() == "1110111", diagram.LabelFieldMask());
+                    new object[] { RunwayDiagram.TrafficKind.Departure, RunwayDiagram.LabelField.Wake });
+                Check("unticking one cell hides it for that kind",
+                    !diagram.ShowLabelField(RunwayDiagram.TrafficKind.Departure, RunwayDiagram.LabelField.Wake), null);
+                Check("the same cell stays on for another kind",
+                    diagram.ShowLabelField(RunwayDiagram.TrafficKind.Arrival, RunwayDiagram.LabelField.Wake), null);
+                Check("the setting is written back",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "1110111",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure));
 
                 type.GetMethod("ToggleLabelField", Any).Invoke(window,
-                    new object[] { RunwayDiagram.LabelField.Wake });
-                Check("ticking it again shows it", diagram.ShowLabelField(RunwayDiagram.LabelField.Wake), null);
+                    new object[] { RunwayDiagram.TrafficKind.Departure, RunwayDiagram.LabelField.Wake });
+                Check("ticking it again shows it",
+                    diagram.ShowLabelField(RunwayDiagram.TrafficKind.Departure, RunwayDiagram.LabelField.Wake), null);
+
+                // --- label units: distance, altitude and speed are chosen one by one
+                var units = SubmenuNamed(menu, "Units");
+                var distanceUnits = MenuNamed(units, "Distance") as ToolStripMenuItem;
+                var altitudeUnits = MenuNamed(units, "Altitude") as ToolStripMenuItem;
+                var speedUnits = MenuNamed(units, "Speed") as ToolStripMenuItem;
+
+                var nmUnit = MenuNamed(distanceUnits, "nm") as ToolStripMenuItem;
+                var kmUnit = MenuNamed(distanceUnits, "km") as ToolStripMenuItem;
+                var feetUnit = MenuNamed(altitudeUnits, "ft") as ToolStripMenuItem;
+                var metreUnit = MenuNamed(altitudeUnits, "m") as ToolStripMenuItem;
+                var knotsUnit = MenuNamed(speedUnits, "kt") as ToolStripMenuItem;
+                var kmhUnit = MenuNamed(speedUnits, "km/h") as ToolStripMenuItem;
+
+                Check("Units 下分 Distance / Altitude / Speed 三个子菜单",
+                    units != null && units.DropDownItems.Count == 3
+                    && distanceUnits != null && altitudeUnits != null && speedUnits != null
+                    && distanceUnits.DropDownItems.Count == 2
+                    && altitudeUnits.DropDownItems.Count == 2
+                    && speedUnits.DropDownItems.Count == 2,
+                    units == null ? "no Units" : units.DropDownItems.Count + " entry(ies)");
+
+                Check("三个量度默认都是米制（km / m / km/h）",
+                    !diagram.DistanceNm && !diagram.AltitudeFeet && !diagram.SpeedKnots
+                    && kmUnit != null && kmUnit.Checked && metreUnit != null && metreUnit.Checked
+                    && kmhUnit != null && kmhUnit.Checked,
+                    "nm=" + diagram.DistanceNm + ", ft=" + diagram.AltitudeFeet + ", kt=" + diagram.SpeedKnots);
+
+                type.GetMethod("SetDistanceNm", Any).Invoke(window, new object[] { true });
+                type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
+                Check("距离可以单独切到 NM，高度/速度不受影响",
+                    diagram.DistanceNm && nmUnit.Checked && !kmUnit.Checked
+                    && !diagram.AltitudeFeet && metreUnit.Checked
+                    && !diagram.SpeedKnots && kmhUnit.Checked,
+                    "nm=" + diagram.DistanceNm + ", ft=" + diagram.AltitudeFeet + ", kt=" + diagram.SpeedKnots);
+
+                type.GetMethod("SetAltitudeFeet", Any).Invoke(window, new object[] { true });
+                type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
+                Check("高度可以单独切到 ft，距离/速度不受影响",
+                    diagram.AltitudeFeet && feetUnit.Checked && !metreUnit.Checked
+                    && diagram.DistanceNm && nmUnit.Checked
+                    && !diagram.SpeedKnots && kmhUnit.Checked,
+                    "nm=" + diagram.DistanceNm + ", ft=" + diagram.AltitudeFeet + ", kt=" + diagram.SpeedKnots);
+
+                type.GetMethod("SetSpeedKnots", Any).Invoke(window, new object[] { true });
+                type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
+                Check("速度可以单独切到 kt，距离/高度不受影响",
+                    diagram.SpeedKnots && knotsUnit.Checked && !kmhUnit.Checked
+                    && diagram.DistanceNm && nmUnit.Checked
+                    && diagram.AltitudeFeet && feetUnit.Checked,
+                    "nm=" + diagram.DistanceNm + ", ft=" + diagram.AltitudeFeet + ", kt=" + diagram.SpeedKnots);
+
+                type.GetMethod("SetDistanceNm", Any).Invoke(window, new object[] { false });
+                type.GetMethod("SetAltitudeFeet", Any).Invoke(window, new object[] { false });
+                type.GetMethod("SetSpeedKnots", Any).Invoke(window, new object[] { false });
+
+                // --- vatSys losing the network empties the chart at once
+                TrafficStore.Publish("DISC01", Target("DISC01", 31.2, 121.5, DateTime.UtcNow));
+                type.GetMethod("OnVatSysDisconnected", Any).Invoke(window, new object[] { null, EventArgs.Empty });
+                Check("vatSys 断线后立刻清空窗口里的机组", TrafficStore.Count == 0,
+                    TrafficStore.Count + " aircraft left");
 
                 // --- the rings menu
                 var rings = SubmenuNamed(menu, "Range Rings");
@@ -5012,7 +5276,7 @@ class AirportSurveillanceRadarSelfTest
                 typeof(RunwayDiagram).GetMethod("OnPaint", Any).Invoke(diagram, new object[] { args });
             }
 
-            if (file == null) return;
+            if (file == null || !writePreviews) return;
 
             bitmap.Save(file, System.Drawing.Imaging.ImageFormat.Png);
             Console.WriteLine("          wrote " + file);

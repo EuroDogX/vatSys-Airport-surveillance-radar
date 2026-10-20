@@ -13,6 +13,7 @@
         powershell -ExecutionPolicy Bypass -File .\run-selftest.ps1
         powershell -ExecutionPolicy Bypass -File .\run-selftest.ps1 -SkipRun
         powershell -ExecutionPolicy Bypass -File .\run-selftest.ps1 -KeepRunDir
+        powershell -ExecutionPolicy Bypass -File .\run-selftest.ps1 -Previews   (regenerate the README pictures)
 #>
 [CmdletBinding()]
 param(
@@ -21,7 +22,8 @@ param(
     [string]$RunDir,
     [switch]$Rebuild,
     [switch]$SkipRun,
-    [switch]$KeepRunDir
+    [switch]$KeepRunDir,
+    [switch]$Previews
 )
 
 $ErrorActionPreference = 'Stop'
@@ -147,20 +149,27 @@ foreach ($file in (Get-ChildItem -LiteralPath $RunDir -Recurse -File)) {
 $testExe = Join-Path $runBin 'AirportSurveillanceRadarSelfTest.exe'
 
 # The profile that has airports in it (the test can find one itself, but naming it makes the run
-# reproducible); the preview PNGs go next to the plug-in so they are easy to look at.
+# reproducible). No PNGs are written unless -Previews is asked for; the chart checks render in memory.
 $airspace = Get-ChildItem -Path (Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'vatSys Files\Profiles') `
     -Recurse -Filter 'Airspace.xml' -ErrorAction SilentlyContinue |
     Where-Object { $_.FullName -match 'ZSHA' } | Select-Object -First 1
 $previewDir = Join-Path $here 'generated'
-New-Item -ItemType Directory -Force -Path $previewDir | Out-Null
+if ($Previews) { New-Item -ItemType Directory -Force -Path $previewDir | Out-Null }
 
 Write-Host "running : $testExe"
 Write-Host "airspace: $(if ($airspace) { $airspace.FullName } else { '<auto>' })"
+Write-Host "previews: $(if ($Previews) { $previewDir } else { 'off' })"
 Write-Host ''
 
 Push-Location $runBin
 try {
-    if ($airspace) { & $testExe $airspace.FullName $previewDir } else { & $testExe '' $previewDir }
+    if ($Previews) {
+        if ($airspace) { & $testExe $airspace.FullName $previewDir '--previews' }
+        else { & $testExe '' $previewDir '--previews' }
+    } else {
+        if ($airspace) { & $testExe $airspace.FullName $previewDir }
+        else { & $testExe '' $previewDir }
+    }
     $testExit = $LASTEXITCODE
 } finally {
     Pop-Location

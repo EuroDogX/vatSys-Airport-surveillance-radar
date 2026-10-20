@@ -115,7 +115,14 @@ namespace Asr
 
         public string SpeedText
         {
-            get { return Math.Round(GroundSpeedKt).ToString("0"); }
+            get { return SpeedTextFor(false); }
+        }
+
+        /// <summary>Ground speed as a whole number: knots, or km/h when <paramref name="metric"/>.</summary>
+        public string SpeedTextFor(bool metric)
+        {
+            double value = metric ? GroundSpeedKt * 1.852 : GroundSpeedKt;
+            return Math.Round(value).ToString("0");
         }
 
         /// <summary>Distance flown in <paramref name="minutes"/> at the current ground speed.</summary>
@@ -586,11 +593,13 @@ namespace Asr
             bool toMe = false;
             bool mine = false;
             bool controlledByOther = false;
+            FDP2.FDR.FDRStates state = FDP2.FDR.FDRStates.STATE_NULL;
 
             try
             {
                 if (fdr != null)
                 {
+                    state = fdr.State;
                     isHandoff = fdr.IsHandoff;
                     mine = IsMine(fdr.ControllingSector, mySectors);
                     controlledByOther = fdr.ControllingSector != null && !mine;
@@ -605,11 +614,21 @@ namespace Asr
             HandoffPhase phase = ObserveHandoff(target.Key, isHandoff, toMe, mine, DateTime.UtcNow, out accepted);
 
             target.ControlledByOther = controlledByOther;
-            target.Controlled = phase == HandoffPhase.Owned || phase == HandoffPhase.Outgoing;
+            target.Controlled = ActuallyControlled(mine, isHandoff, state);
             target.HandoffIn = phase == HandoffPhase.Incoming;
             target.HandoffOut = phase == HandoffPhase.Outgoing;
             target.HandoffAccepted = phase == HandoffPhase.Accepted;
             target.HandoffAcceptedUtc = accepted;
+        }
+
+        /// <summary>
+        /// "Actually controlled by this seat": the sector is ours, no handoff is in progress, and vatSys
+        /// says the flight is in the CONT state. A preactive/announced flight, or one being handed over,
+        /// does not qualify even when the controlling sector still reads as ours.
+        /// </summary>
+        internal static bool ActuallyControlled(bool mine, bool isHandoff, FDP2.FDR.FDRStates state)
+        {
+            return mine && !isHandoff && state == FDP2.FDR.FDRStates.STATE_CONTROLLED;
         }
 
         /// <summary>The sectors this controller works, or null when vatSys cannot say.</summary>
@@ -746,11 +765,20 @@ namespace Asr
         /// "GND", "FL350" or "5000" — the feet symbol is left off; the column is understood.
         ///
         /// Feet are read to the nearest ten (the ones digit carries into the tens); a flight level is
-        /// already counted in hundreds, so it is written as it comes.
+        /// already counted in hundreds, so it is written as it comes. In metric mode every altitude is
+        /// metres, rounded to ten — including above 10 000 ft, where imperial mode uses a flight level.
         /// </summary>
         internal static string LevelText(int altitudeFt, bool onGround)
         {
+            return LevelText(altitudeFt, onGround, false);
+        }
+
+        internal static string LevelText(int altitudeFt, bool onGround, bool metric)
+        {
             if (onGround) return "GND";
+
+            if (metric) return RoundToTen(altitudeFt * 0.3048).ToString("0");
+
             if (altitudeFt >= 10000) return "FL" + Math.Round(altitudeFt / 100.0).ToString("000");
 
             return RoundToTen(altitudeFt).ToString("0");

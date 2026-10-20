@@ -199,6 +199,10 @@ namespace Asr
         private double extensionKm = 10.0;
         private bool extensionMarksVisible = true;
         private bool extensionMarkLabels = true;
+
+        /// <summary>Runway ends whose centreline extension is switched off. Empty means all on.</summary>
+        private readonly HashSet<string> hiddenExtensionEnds =
+            new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private int markNumberEvery = 1;
         private double extensionMarkKm = 2.0;
         private bool reminderVisible = true;
@@ -239,9 +243,8 @@ namespace Asr
         private Color trafficUnrelated = DefaultUnrelated;
         private Color trafficTransNotify = DefaultTransNotify;
 
-        // Which kinds of flight show the distance and the runway. All of them, until the menu says otherwise.
-        private int distanceKinds = (int)(TrafficKind.Departure | TrafficKind.Arrival | TrafficKind.Local | TrafficKind.Other);
-        private int runwayKinds = (int)(TrafficKind.Departure | TrafficKind.Arrival | TrafficKind.Local | TrafficKind.Other);
+        /// <summary>The four kinds of flight a label can be configured for, in menu order.</summary>
+        private const int KindCount = 4;
 
         private bool showTraffic = true;
         private bool compassVisible = true;
@@ -256,6 +259,9 @@ namespace Asr
         private int historyDots = 5;
         private double leaderLength = 22.0;
         private double rotationDegrees;
+        private bool distanceNm;
+        private bool altitudeFeet;
+        private bool speedKnots;
 
         private bool ringsVisible;
         private double ringIntervalKm = 10.0;
@@ -267,10 +273,8 @@ namespace Asr
         /// <summary>Where the first ring label spoke points; the rest follow it around the circle.</summary>
         private double ringLabelOffset = 135.0;
 
-        private readonly bool[] labelFields = new bool[]
-        {
-            true, true, true, true, true, true, true
-        };
+        // Which label cells each kind of flight shows. All on until the window applies its defaults.
+        private readonly bool[][] kindFields = new bool[KindCount][];
 
         /// <summary>Labels placed during the current paint: hit testing, dragging and leader lines.</summary>
         private readonly List<LabelBox> labels = new List<LabelBox>();
@@ -449,18 +453,33 @@ namespace Asr
             }
         }
 
-        internal bool ShowLabelField(LabelField field)
+        /// <summary>The index of a kind in the per-kind field table: DEP, ARR, LOCAL, OTHER.</summary>
+        private static int KindIndex(TrafficKind kind)
         {
-            int index = (int)field;
-            return index >= 0 && index < labelFields.Length && labelFields[index];
+            switch (kind)
+            {
+                case TrafficKind.Departure: return 0;
+                case TrafficKind.Arrival: return 1;
+                case TrafficKind.Local: return 2;
+                default: return 3;
+            }
         }
 
-        internal void SetLabelField(LabelField field, bool visible)
+        /// <summary>Whether this kind of flight shows one of the label cells.</summary>
+        internal bool ShowLabelField(TrafficKind kind, LabelField field)
         {
+            int kindIndex = KindIndex(kind);
             int index = (int)field;
-            if (index < 0 || index >= labelFields.Length) return;
+            return index >= 0 && index < LabelFieldCount && kindFields[kindIndex][index];
+        }
 
-            labelFields[index] = visible;
+        internal void SetLabelField(TrafficKind kind, LabelField field, bool visible)
+        {
+            int kindIndex = KindIndex(kind);
+            int index = (int)field;
+            if (index < 0 || index >= LabelFieldCount) return;
+
+            kindFields[kindIndex][index] = visible;
             Invalidate();
         }
 
@@ -471,20 +490,22 @@ namespace Asr
             return fields;
         }
 
-        /// <summary>A compact "1111111" of the visible fields, for the settings file.</summary>
-        internal string LabelFieldMask()
+        /// <summary>A compact "1111111" of the fields one kind shows, for the settings file.</summary>
+        internal string KindFieldMask(TrafficKind kind)
         {
+            bool[] fields = kindFields[KindIndex(kind)];
             var text = new StringBuilder();
-            for (int i = 0; i < labelFields.Length; i++) text.Append(labelFields[i] ? '1' : '0');
+            for (int i = 0; i < fields.Length; i++) text.Append(fields[i] ? '1' : '0');
             return text.ToString();
         }
 
-        internal void SetLabelFieldMask(string mask)
+        internal void SetKindFieldMask(TrafficKind kind, string mask)
         {
             if (string.IsNullOrEmpty(mask)) return;
 
-            for (int i = 0; i < labelFields.Length && i < mask.Length; i++)
-                labelFields[i] = mask[i] != '0';
+            bool[] fields = kindFields[KindIndex(kind)];
+            for (int i = 0; i < fields.Length && i < mask.Length; i++)
+                fields[i] = mask[i] != '0';
 
             Invalidate();
         }
@@ -605,20 +626,6 @@ namespace Asr
             return TrafficKind.Other;
         }
 
-        /// <summary>The kinds that show the distance in the label, as a mask.</summary>
-        internal int DistanceKindMask
-        {
-            get { return distanceKinds; }
-            set { distanceKinds = value; Invalidate(); }
-        }
-
-        /// <summary>The kinds that show the runway in the label, as a mask.</summary>
-        internal int RunwayKindMask
-        {
-            get { return runwayKinds; }
-            set { runwayKinds = value; Invalidate(); }
-        }
-
         /// <summary>The kinds of flight the label switches cover, in menu order.</summary>
         internal static TrafficKind[] AllTrafficKinds()
         {
@@ -640,30 +647,16 @@ namespace Asr
             }
         }
 
-        /// <summary>Whether this kind of flight shows the distance.</summary>
-        internal bool ShowsDistance(TrafficKind kind)
+        /// <summary>The name the Label Fields submenus use: one capitalised word each.</summary>
+        internal static string KindMenuName(TrafficKind kind)
         {
-            return (distanceKinds & (int)kind) != 0;
-        }
-
-        /// <summary>Whether this kind of flight shows the runway.</summary>
-        internal bool ShowsRunway(TrafficKind kind)
-        {
-            return (runwayKinds & (int)kind) != 0;
-        }
-
-        /// <summary>Turns the distance on or off for one kind of flight.</summary>
-        internal void SetShowsDistance(TrafficKind kind, bool show)
-        {
-            distanceKinds = show ? distanceKinds | (int)kind : distanceKinds & ~(int)kind;
-            Invalidate();
-        }
-
-        /// <summary>Turns the runway on or off for one kind of flight.</summary>
-        internal void SetShowsRunway(TrafficKind kind, bool show)
-        {
-            runwayKinds = show ? runwayKinds | (int)kind : runwayKinds & ~(int)kind;
-            Invalidate();
+            switch (kind)
+            {
+                case TrafficKind.Departure: return "Departure";
+                case TrafficKind.Arrival: return "Arrival";
+                case TrafficKind.Local: return "Local";
+                default: return "Other";
+            }
         }
 
         /// <summary>
@@ -782,6 +775,12 @@ namespace Asr
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
                 | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = SystemColors.Control;
+
+            for (int kind = 0; kind < kindFields.Length; kind++)
+            {
+                kindFields[kind] = new bool[LabelFieldCount];
+                for (int field = 0; field < LabelFieldCount; field++) kindFields[kind][field] = true;
+            }
         }
 
         /// <summary>Raised when zoom or pan changed, so the window can update its captions.</summary>
@@ -805,6 +804,43 @@ namespace Asr
         {
             get { return extensionKm; }
             set { extensionKm = Math.Max(0, Math.Min(100, value)); Invalidate(); }
+        }
+
+        /// <summary>Whether the extension beyond this runway end is drawn. Off by default, i.e. all on.</summary>
+        internal bool ExtensionVisible(string runwayEnd)
+        {
+            return string.IsNullOrEmpty(runwayEnd) || !hiddenExtensionEnds.Contains(runwayEnd);
+        }
+
+        internal void SetExtensionVisible(string runwayEnd, bool visible)
+        {
+            if (string.IsNullOrEmpty(runwayEnd)) return;
+
+            bool changed = visible
+                ? hiddenExtensionEnds.Remove(runwayEnd)
+                : hiddenExtensionEnds.Add(runwayEnd);
+
+            if (changed) Invalidate();
+        }
+
+        /// <summary>Every runway end at the current airport, in the order the data gives them.</summary>
+        internal List<string> RunwayEndNames()
+        {
+            var names = new List<string>();
+            if (airport == null) return names;
+
+            foreach (PhysicalRunway runway in airport.Runways)
+            {
+                if (runway == null) continue;
+
+                if (runway.First != null && !names.Contains(runway.First.Name))
+                    names.Add(runway.First.Name);
+
+                if (runway.Second != null && !names.Contains(runway.Second.Name))
+                    names.Add(runway.Second.Name);
+            }
+
+            return names;
         }
 
         /// <summary>Whether the marks along the extensions are drawn.</summary>
@@ -1506,6 +1542,27 @@ namespace Asr
         /// Length of the prediction line in minutes. Whole minutes are drawn as one segment each, the
         /// way vatSys draws its velocity vector; the menu can ask for halves, which add a short segment.
         /// </summary>
+        /// <summary>Distance unit: nautical miles (true) or kilometres (false).</summary>
+        internal bool DistanceNm
+        {
+            get { return distanceNm; }
+            set { distanceNm = value; Invalidate(); }
+        }
+
+        /// <summary>Altitude unit: feet (true, FL above 10 000 ft) or metres (false, every level).</summary>
+        internal bool AltitudeFeet
+        {
+            get { return altitudeFeet; }
+            set { altitudeFeet = value; Invalidate(); }
+        }
+
+        /// <summary>Speed unit: knots (true) or km/h (false).</summary>
+        internal bool SpeedKnots
+        {
+            get { return speedKnots; }
+            set { speedKnots = value; Invalidate(); }
+        }
+
         internal double VectorMinutes
         {
             get { return vectorMinutes; }
@@ -2161,8 +2218,11 @@ namespace Asr
             // a reference line rather than as part of the runway.
             using (var extensionPen = new Pen(extension, 1f))
             {
-                DrawExtension(g, extensionPen, runway, true, lengthPixels, first, second, font);
-                DrawExtension(g, extensionPen, runway, false, lengthPixels, first, second, font);
+                if (ExtensionVisible(runway.First.Name))
+                    DrawExtension(g, extensionPen, runway, true, lengthPixels, first, second, font);
+
+                if (ExtensionVisible(runway.Second.Name))
+                    DrawExtension(g, extensionPen, runway, false, lengthPixels, first, second, font);
             }
         }
 
@@ -2513,8 +2573,7 @@ namespace Asr
         internal string RunwayText(TrafficTarget target, TrafficKind kind)
         {
             if (target == null) return null;
-            if (!ShowLabelField(LabelField.LandingRunway)) return null;
-            if (!ShowsRunway(kind)) return null;
+            if (!ShowLabelField(kind, LabelField.LandingRunway)) return null;
 
             bool departsHere = kind == TrafficKind.Departure
                 || (kind == TrafficKind.Local && Departs(target));
@@ -2551,7 +2610,7 @@ namespace Asr
         {
             TrafficKind kind = KindOf(target);
 
-            double? distanceKm = ShowLabelField(LabelField.Distance) && ShowsDistance(kind)
+            double? distanceKm = ShowLabelField(kind, LabelField.Distance)
                 ? TargetDistanceKm(target)
                 : null;
 
@@ -2559,22 +2618,22 @@ namespace Asr
             {
                 new string[]
                 {
-                    ShowLabelField(LabelField.Callsign) ? target.Label : null,
+                    ShowLabelField(kind, LabelField.Callsign) ? target.Label : null,
                     RunwayText(target, kind)
                 },
                 new string[]
                 {
-                    ShowLabelField(LabelField.Type) ? target.AircraftType : null,
-                    ShowLabelField(LabelField.Wake) ? target.WakeCategory : null,
-                    distanceKm == null ? null : FormatKilometres(distanceKm.Value)
+                    ShowLabelField(kind, LabelField.Type) ? target.AircraftType : null,
+                    ShowLabelField(kind, LabelField.Wake) ? target.WakeCategory : null,
+                    distanceKm == null ? null : FormatLabelDistance(distanceKm.Value, !distanceNm)
                 },
                 new string[]
                 {
                     // The climb / descent mark rides in the altitude cell, right after the level.
-                    ShowLabelField(LabelField.Altitude)
-                        ? LevelTextWithTrend(target.AltitudeFt, target.OnGround, target.VerticalSpeedFpm)
+                    ShowLabelField(kind, LabelField.Altitude)
+                        ? LevelTextWithTrend(target.AltitudeFt, target.OnGround, target.VerticalSpeedFpm, !altitudeFeet)
                         : null,
-                    ShowLabelField(LabelField.Speed) ? target.SpeedText : null
+                    ShowLabelField(kind, LabelField.Speed) ? target.SpeedTextFor(!speedKnots) : null
                 },
                 new string[]
                 {
@@ -2776,7 +2835,12 @@ namespace Asr
         /// </summary>
         internal static string LevelTextWithTrend(int altitudeFt, bool onGround, double verticalSpeedFpm)
         {
-            string level = TrafficStore.LevelText(altitudeFt, onGround);
+            return LevelTextWithTrend(altitudeFt, onGround, verticalSpeedFpm, false);
+        }
+
+        internal static string LevelTextWithTrend(int altitudeFt, bool onGround, double verticalSpeedFpm, bool metric)
+        {
+            string level = TrafficStore.LevelText(altitudeFt, onGround, metric);
             if (onGround) return level;
 
             int trend = VerticalTrend(verticalSpeedFpm);
@@ -2807,6 +2871,19 @@ namespace Asr
         {
             if (kilometres < 10.0) return kilometres.ToString("0.0", CultureInfo.InvariantCulture);
             return kilometres.ToString("0", CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// The label's distance cell: kilometres in metric mode, nautical miles otherwise. No unit is
+        /// written, like the altitude column.
+        /// </summary>
+        internal static string FormatLabelDistance(double kilometres, bool metric)
+        {
+            if (metric) return FormatKilometres(kilometres);
+
+            double nauticalMiles = kilometres / KilometresPerNm;
+            if (nauticalMiles < 10.0) return nauticalMiles.ToString("0.0", CultureInfo.InvariantCulture);
+            return nauticalMiles.ToString("0", CultureInfo.InvariantCulture);
         }
 
         /// <summary>
@@ -3066,10 +3143,27 @@ namespace Asr
             return dx * dx + dy * dy <= SymbolRadius * SymbolRadius;
         }
 
+        /// <summary>Where the velocity vector leaves the aircraft circle, or false when it never does.</summary>
+        internal static bool PredictionStart(PointF centre, PointF tip, float symbolRadius, out PointF start)
+        {
+            start = centre;
+
+            double dx = tip.X - centre.X;
+            double dy = tip.Y - centre.Y;
+            double length = Math.Sqrt(dx * dx + dy * dy);
+            if (length <= symbolRadius) return false;
+
+            start = new PointF((float)(centre.X + dx / length * symbolRadius),
+                (float)(centre.Y + dy / length * symbolRadius));
+
+            return true;
+        }
+
         /// <summary>
         /// vatSys' velocity vector: one segment per minute, each GroundSpeed/60 NM long, along the
         /// track's heading — built on CalculateLLFromBearingRange, exactly as ASDControlDX.PaintASDTrack
-        /// does it.
+        /// does it. It starts at the centre; for a flight this controller really works, the part inside
+        /// the aircraft circle is clipped away so only the dot remains.
         /// </summary>
         private void DrawPrediction(Graphics g, TrafficTarget target, Color colour)
         {
@@ -3078,8 +3172,10 @@ namespace Asr
             double perMinute = TrafficStore.PredictionNm(target.GroundSpeedKt, 1.0);
             if (perMinute <= 0) return;
 
+            PointF origin = Project(target.Position);
             Coordinate previous = target.Position;
             double remaining = vectorMinutes;
+            bool started = false;
 
             using (var pen = new Pen(colour, 1.3f))
             {
@@ -3098,7 +3194,32 @@ namespace Asr
                         return;
                     }
 
-                    g.DrawLine(pen, Project(previous), Project(next));
+                    PointF to = Project(next);
+                    PointF from;
+
+                    if (started)
+                    {
+                        from = Project(previous);
+                    }
+                    else if (target.Controlled)
+                    {
+                        // A flight really under this controller's jurisdiction keeps only the dot
+                        // inside the circle: the first bit of the vector is clipped away.
+                        if (!PredictionStart(origin, to, SymbolRadius, out from))
+                        {
+                            previous = next;
+                            remaining -= minutes;
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        // Everything else draws the vector from the centre, as vatSys does.
+                        from = origin;
+                    }
+
+                    started = true;
+                    g.DrawLine(pen, from, to);
 
                     previous = next;
                     remaining -= minutes;

@@ -1,4 +1,4 @@
-# Airport Surveillance Radar (ASR)
+﻿# Airport Surveillance Radar (ASR)
 
 A vatSys plug-in that draws one airport's runways as a radar-style chart.
 
@@ -13,7 +13,7 @@ chart. It reads the runway thresholds from the profile's `Airspace.xml`, centres
 system, and draws the runways, the centreline extensions with their marks and distances, a reminder line,
 range rings, radial bearing lines, compass letters, and the traffic around the field with three-row labels,
 history dots and a velocity vector. It draws only what vatSys hands it: there is no coasting extrapolation,
-no simulation and no second source of airport data. This is v1.6.0.
+no simulation and no second source of airport data. This is v1.7.0.
 
 ## Features
 
@@ -28,7 +28,7 @@ no simulation and no second source of airport data. This is v1.6.0.
 - Seventeen chart colours, each overridable from the right-click menu and saved with the settings in
   `settings.json`.
 - Optional follow of Radar Switcher's SMR airport and rotation.
-- A self test with 628 checks, including pixel-level checks on real renders.
+- A self test with 647 checks, including pixel-level checks on real renders.
 
 ## Requirements
 
@@ -83,15 +83,17 @@ Airport follow RS SMR          the chart follows the airport of Radar Switcher's
 ──────────────────────────────
 Extension Line             ▸   Length (km) / Marks / Mark interval (km) / Mark distances /
                                Number every (marks) / ─── / Reminder line /
-                               Reminder distance (km) / Reminder length (px)
+                               Reminder distance (km) / Reminder length (px) / ─── /
+                               Runways ▸ 16L / 34R / … (all on; session only)
 Range Rings                ▸   Show / ─── / Count (0 = auto) / Spacing km (0 = auto) / ─── /
                                Label count (0 = off, max 8) / Number every (rings) /
                                Labels rotate (deg) / Radial lines (0 = off, max 20)
-Label Fields               ▸   Callsign / Runway / Aircraft type / Wake category / Altitude /
-                               Speed / Distance
-                               ───
-                               Show distance ▸   Departures / Arrivals / Local / Other
-                               Show runway   ▸   Departures / Arrivals / Local / Other
+Label Fields               ▸   Departure / Arrival / Local / Other
+                               (each: Callsign / Runway / Aircraft type / Wake category /
+                                Altitude / Speed / Distance)
+Units                      ▸   Distance ▸ nm / km
+                               Altitude ▸ ft / m
+                               Speed    ▸ kt / km/h
 Colours                    ▸   17 colours, each with its own #RRGGBB box
                                (empty = the built-in colour)
 ──────────────────────────────
@@ -110,7 +112,10 @@ Save settings
 Reset to profile                colours and settings are re-read from settings.json (nothing written)
 ```
 
-The menu opens anywhere in the window, not only over the chart. `Parallel to Screen` has three presets —
+The menu opens anywhere in the window, not only over the chart. Its background is the profile's
+`Window Backgrounds` colour (the highlighted entry uses `Window Button Depressed`), and every item —
+captions, arrows, check marks and the input boxes — uses the profile's `Interactive Text` colour, so it
+matches vatSys' own menus. `Parallel to Screen` has three presets —
 North Up, North Left and North Right; there is no North Down, because the runway pointing down the screen is
 the same picture read from the other end.
 
@@ -124,6 +129,7 @@ the same picture read from the other end.
 | Pick an airport | the view frames that airport's runway group |
 | Click a callsign | opens vatSys' own aircraft menu |
 | Click the symbol | selects the aircraft in vatSys |
+| Select an aircraft, press **F6** | opens vatSys' own **Contact Me** menu for it, exactly as the radar/ASD does |
 
 The window opens at **360×220**, with a **200×80** minimum (anything smaller would be just the title bar),
 and can be dragged as large as you like. The **window size is not a setting and is never saved**: every start
@@ -148,7 +154,9 @@ history dots and a one-minute velocity vector.*
   length-weighted average of the runway midpoints — the airport's own position in that dataset sits on the
   primary runway and cannot be used.
 - **Extensions**: along both centrelines, length in km, with a perpendicular mark every *n* km, optional
-  distance numbers, and `Number every (marks)` to thin them out.
+  distance numbers, and `Number every (marks)` to thin them out. `Extension Line ▸ Runways` has one
+  switch per runway end; all are on at start, and the choice is **not written to settings.json** (it
+  resets with the session).
 - **Reminder line**: a short bar at a set distance from the threshold (default 4 km), its length in pixels
   (default 15 px).
 - **Range rings**: dashed circles about the airport centre; spacing and count are configurable, the distances
@@ -157,10 +165,15 @@ history dots and a one-minute velocity vector.*
   and it disappears with them.
 - **Compass**: N / E / S / W at the edges of the window.
 - **Traffic**: whatever `OnRadarTrackUpdate` hands over — position symbol, history dots (0–20, drawn at full
-  strength, **never faded**), velocity vector, and a three-row label. There is **no coasting logic**: a
+  strength, **never faded**), velocity vector (from the centre; for a flight under this controller's
+  jurisdiction the part inside the circle is clipped, so only the dot shows), and a three-row label. There is **no coasting logic**: a
   target is drawn at the last position vatSys reported, and a track that has not been updated for **30
-  seconds** is dropped from the chart. A track that really is this controller's is drawn with a **solid dot**
+  seconds** is dropped from the chart. **When vatSys loses the network the chart is emptied at once**,
+  so no stale aircraft waits out that timeout. A track that really is this controller's is drawn with a **solid dot**
   in the middle; see "Handoffs and jurisdiction" below.
+- **Units**: distance, altitude and speed each have their own switch — **nm / km**, **ft / m** and
+  **kt / km/h**. Defaults: km, m, km/h. In feet mode a level above 10 000 ft is a flight level (FL);
+  in metres mode every level is metres, rounded to 10 m.
 - **Label rows**: `callsign` + `runway`; `type` + `wake` + `distance`; `altitude (+climb/descent arrow)` +
   `speed`, plus an always-reserved REMARK row at the foot. Altitude shows feet below 10 000 ft (rounded to
   the nearest 10 ft) and flight levels at and above; distance is in kilometres, with one decimal below 10 km
@@ -183,13 +196,14 @@ little gap is left between them. The transfer states are drawn like this:
 
 | State | Beam | Label | Flashes |
 | --- | --- | --- | --- |
-| **Really this controller's** (`FDR.ControllingSector` is one of this controller's sectors) | ring plus a **solid dot in the middle**, both in the crew colour (arrival / departure / local / no plan…) | crew colour | no |
+| **Really this controller's, in CONT** (`FDR.ControllingSector` is one of this controller's sectors **and** `FDR.State` is `STATE_CONTROLLED`) | ring plus a **solid dot in the middle**, both in the crew colour (arrival / departure / local / no plan…) | crew colour | no |
 | **Another controller handing it to this controller**, not accepted yet | crew-coloured ring, with a `transnotify` dot in the middle | `transnotify` | the ring stays put and **only the dot blinks**; the label blinks too |
 | **Handed off by this controller**, not accepted yet | crew-coloured ring, **solid `transnotify` dot in the middle** | `transnotify` | no |
 | **Handed off by this controller and accepted by the receiver** | crew colour, slightly transparent, **no dot** | crew colour, slightly transparent | for the first **13 s only the label blinks** (ring, trail and vector stay put); **middle-clicking the beam** restores full opacity and stops the flash at once; after **1 minute** it returns to normal by itself |
 | Anything else (not ours, no handoff) | open ring, **completely hollow** | crew colour | no |
 
-The self test renders each of these states into `selftest\generated\`.
+The self test covers each of these states; with `-Previews` it can also render them into
+`selftest\generated\`.
 
 - The test matches vatSys: `FDR.HandoffSector`'s callsign being in `MMI.SectorsControlled` means it is being
   handed to this controller; `FDR.ControllingSector` being in there means it is this controller's.
@@ -239,7 +253,7 @@ With [Radar Switcher](https://github.com/) 1.6.7+ installed (it is optional: wit
 
 | Menu item | Where | What it does | Default |
 | --- | --- | --- | --- |
-| `Airport follow RS SMR` | top level, under `Airport` | while an SMR window is showing, the chart switches to its airport (the window name is the ICAO, e.g. `SMR ZSPD`) | on |
+| `Airport follow RS SMR` | top level, under `Airport` | while an SMR window is showing, the chart switches to its airport (the window name is the ICAO, e.g. `SMR ZSSS`) | on |
 | `Rotate follow RS SMR` | top level, under `Rotate (deg)` | the chart rotation follows Radar Switcher's | ticked when the API is there |
 
 - Read by reflection from `RadarSwitcher.RadarSwitcherApi`: `IsSurface` / `ActiveWindowName` /
@@ -273,7 +287,8 @@ With [Radar Switcher](https://github.com/) 1.6.7+ installed (it is optional: wit
 | Range rings | **off**; spacing **10 km**, **20** of them, **1 spoke**, first spoke at 135° |
 | Radial lines | **off** (0) |
 | Leader line / history | 1.0 min / **5** dots |
-| Labels | all seven cells on; distance only for **arrivals / locals**, runway designators for **departures / arrivals / locals** |
+| Labels | per kind (Departure / Arrival / Local / Other), seven cells each, **all on by default** |
+| Units | **km / m / km/h** by default; distance, altitude and speed switch independently |
 | Traffic / ground / compass | traffic **on**, ground **off**, compass **off** |
 | Always on top / Start with vatSys | **off** / **on** |
 | Airport / Rotate follow RS SMR | **on** / **on** when the API is there |
@@ -321,18 +336,18 @@ src\                          the plug-in sources (C# 5, .NET Framework 4.0 / x8
     ChartColours.cs               the colour table and settings.json
     ValuePrompt.cs                number parsing and formatting for the menu boxes
     Properties\AssemblyInfo.cs    version and InternalsVisibleTo
-selftest\                     the self test (628 checks, no running vatSys)
+selftest\                     the self test (647 checks, no running vatSys)
     AirportSurveillanceRadarSelfTest.cs
-    run-selftest.ps1              builds and runs it; renders land in selftest\generated\
+    run-selftest.ps1              builds and runs it; writes no images unless -Previews
     preview\preview-readme.png    the picture above, a real window screenshot
 build.ps1                     one command, output in dist\
 sample-settings.json          what the settings file looks like (reference only, never read)
 dist\                         build output (AirportSurveillanceRadar.dll / .pdb)
-selftest\generated\           pictures rendered by the self test (not committed)
+selftest\generated\           pictures, written only with -Previews (not committed)
 ```
 
-`dist\`, `selftest\bin\`, `selftest\run\` and `selftest\generated\` are produced by the scripts; they are not
-source files.
+`dist\`, `selftest\bin\` and `selftest\run\` are produced by the scripts; `selftest\generated\` appears only
+when `-Previews` is used. None of them is a source file.
 
 ## Building
 
@@ -353,30 +368,36 @@ installed `vatSys.exe`, and writes `AirportSurveillanceRadar.dll` and its `.pdb`
 image; stale README copies and any image in `dist\` are removed, and the Internet zone mark (MOTW) is cleared
 from everything it writes.
 
-The assembly version is `1.6.0.0` (`src/Properties/AssemblyInfo.cs`); v1.6.0 is dated 2026-10-19.
+The assembly version is `1.7.0.0` (`src/Properties/AssemblyInfo.cs`); v1.7.0 is dated 2026-10-20.
 
 ### Self test
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1          # test the current build
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # rebuild first
+powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Previews # also write the PNGs
 ```
 
-**628 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring,
+**647 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring,
 extensions and marks, the reminder line, rings and spokes, label layout and overlap, the per-kind
-distance/runway switches, traffic colouring, the four handoff/jurisdiction states (solid dot, transnotify,
-flashing, 65 % opacity, the 1-minute auto-restore and the middle-click restore), the plan-update refresh that
+label fields (Departure / Arrival / Local / Other, all cells on by default), the three independent unit
+switches (nm/km, ft/m, kt/km/h), the per-runway extension switches, the chart cleared on a vatSys disconnect, traffic colouring, the four
+handoff/jurisdiction states (solid dot, transnotify,
+flashing, 65 % opacity, the 1-minute auto-restore and the middle-click restore), the CONT-state requirement for "actually controlled", the plan-update refresh that
 makes a handoff show immediately, the ring keeping its crew colour, only the label and centre dot blinking,
 the trail and velocity vector keeping their colour, never blinking and fading the moment the aircraft is
-accepted, overlap of a history dot with the beacon, the centre cross following the rings, opaque rings and
-radials, the leader line clearing only actual text, the REMARK being read-only on another controller's
-flight, menu structure and tick states, `settings.json` round trips and the migration of the older files,
+accepted, the velocity vector clipped inside the circle for this controller's flights, overlap of a history dot with the beacon, the centre
+cross following the rings, opaque rings and radials, the leader line clearing only actual text, the REMARK
+being read-only on another controller's flight, **F6** forwarding to vatSys' Contact Me, menu structure and
+tick states, the menu using the profile's Window Backgrounds and Interactive Text throughout,
+`settings.json` round trips and the migration of the older files,
 plus a few pixel-level checks on real renders. The README picture is `selftest\preview\preview-readme.png`
-(a real window screenshot); the pictures the self test renders go to `selftest\generated\`.
+(a real window screenshot); `-Previews` writes the test's own renders to `selftest\generated\`, and a normal
+run writes no images at all.
 
 The script compiles the test against `dist\AirportSurveillanceRadar.dll` and a copy of `vatSys.exe`, then runs
 it in a scratch folder; it does not start vatSys. `-Rebuild` runs `build.ps1` first, `-SkipRun` builds only,
-`-RunDir` puts the scratch folder elsewhere, and `-KeepRunDir` keeps it.
+`-RunDir` puts the scratch folder elsewhere, `-KeepRunDir` keeps it, and `-Previews` writes the PNGs.
 
 ## Troubleshooting
 
