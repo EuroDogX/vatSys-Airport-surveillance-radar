@@ -5045,6 +5045,9 @@ class AirportSurveillanceRadarSelfTest
                     ringBox != null
                     && ringBox.ForeColor.ToArgb() == Colours.GetColour(Colours.Identities.InteractiveText).ToArgb(),
                     ringBox == null ? "-" : ringBox.ForeColor.ToString());
+                Check("右键菜单输入框是 1 像素单线边框",
+                    ringBox != null && ringBox.BorderStyle == BorderStyle.FixedSingle,
+                    ringBox == null ? "-" : ringBox.BorderStyle.ToString());
                 Check("右键菜单背景取 profile 的 Window Backgrounds",
                     menuColour.ToArgb() == Colours.GetColour(Colours.Identities.WindowBackground).ToArgb(),
                     menuColour.ToString() + " vs " + Colours.GetColour(Colours.Identities.WindowBackground));

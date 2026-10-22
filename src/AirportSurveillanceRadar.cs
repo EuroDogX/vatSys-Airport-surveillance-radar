@@ -2131,6 +2131,10 @@ namespace Asr
             field.Box = new TextBox();
             field.Box.Width = Math.Max(40, width);
 
+            // One flat pixel on every side, horizontal and vertical alike; the default 3D frame is
+            // heavier than the rest of the menu.
+            field.Box.BorderStyle = BorderStyle.FixedSingle;
+
             // The menu text colour comes from the profile's Interactive Text, like every other item in
             // the menu; the boxes use the same colour.
             field.Box.ForeColor = ThemeColour(Colours.Identities.InteractiveText, Color.White);
