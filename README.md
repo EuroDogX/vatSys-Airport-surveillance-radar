@@ -13,7 +13,7 @@ chart. It reads the runway thresholds from the profile's `Airspace.xml`, centres
 system, and draws the runways, the centreline extensions with their marks and distances, a reminder line,
 range rings, radial bearing lines, compass letters, and the traffic around the field with three-row labels,
 history dots and a velocity vector. It draws only what vatSys hands it: there is no coasting extrapolation,
-no simulation and no second source of airport data. This is v1.7.1.
+no simulation and no second source of airport data. This is v1.7.2.
 
 ## Features
 
@@ -28,7 +28,7 @@ no simulation and no second source of airport data. This is v1.7.1.
 - Seventeen chart colours, each overridable from the right-click menu and saved with the settings in
   `settings.json`.
 - Optional follow of Radar Switcher's SMR airport and rotation.
-- A self test with 648 checks, including pixel-level checks on real renders.
+- A self test with 649 checks, including pixel-level checks on real renders.
 
 ## Requirements
 
@@ -130,6 +130,9 @@ the same picture read from the other end.
 | Click a callsign | opens vatSys' own aircraft menu |
 | Click the symbol | selects the aircraft in vatSys |
 | Select an aircraft, press **F6** | opens vatSys' own **Contact Me** menu for it, exactly as the radar/ASD does |
+
+vatSys' **Windows** menu lists the window as **`ARPT SURV Radar`**; the window's own title bar stays
+**`ASR`**, with the ICAO appended once an airport is chosen, as in **`ASR:ZSPD`**.
 
 The window opens at **360×220**, with a **200×80** minimum (anything smaller would be just the title bar),
 and can be dragged as large as you like. The **window size is not a setting and is never saved**: every start
@@ -336,7 +339,7 @@ src\                          the plug-in sources (C# 5, .NET Framework 4.0 / x8
     ChartColours.cs               the colour table and settings.json
     ValuePrompt.cs                number parsing and formatting for the menu boxes
     Properties\AssemblyInfo.cs    version and InternalsVisibleTo
-selftest\                     the self test (648 checks, no running vatSys)
+selftest\                     the self test (649 checks, no running vatSys)
     AirportSurveillanceRadarSelfTest.cs
     run-selftest.ps1              builds and runs it; writes no images unless -Previews
     preview\preview-readme.png    the picture above, a real window screenshot
@@ -368,7 +371,7 @@ installed `vatSys.exe`, and writes `AirportSurveillanceRadar.dll` and its `.pdb`
 image; stale README copies and any image in `dist\` are removed, and the Internet zone mark (MOTW) is cleared
 from everything it writes.
 
-The assembly version is `1.7.1.0` (`src/Properties/AssemblyInfo.cs`); v1.7.1 is dated 2026-10-22.
+The assembly version is `1.7.2.0` (`src/Properties/AssemblyInfo.cs`); v1.7.2 is dated 2026-10-22.
 
 ### Self test
 
@@ -378,7 +381,7 @@ powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # 
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Previews # also write the PNGs
 ```
 
-**648 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring,
+**649 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring,
 extensions and marks, the reminder line, rings and spokes, label layout and overlap, the per-kind
 label fields (Departure / Arrival / Local / Other, all cells on by default), the three independent unit
 switches (nm/km, ft/m, kt/km/h), the per-runway extension switches, the chart cleared on a vatSys disconnect, traffic colouring, the four
@@ -389,8 +392,8 @@ the trail and velocity vector keeping their colour, never blinking and fading th
 accepted, the velocity vector clipped inside the circle for this controller's flights, overlap of a history dot with the beacon, the centre
 cross following the rings, opaque rings and radials, the leader line clearing only actual text, the REMARK
 being read-only on another controller's flight, **F6** forwarding to vatSys' Contact Me, menu structure and
-tick states, the menu using the profile's Window Backgrounds and Interactive Text throughout, its input
-boxes with a 1-pixel single border,
+tick states, the vatSys **Windows** menu caption, the menu using the profile's Window Backgrounds and
+Interactive Text throughout, its input boxes with a 1-pixel single border,
 `settings.json` round trips and the migration of the older files,
 plus a few pixel-level checks on real renders. The README picture is `selftest\preview\preview-readme.png`
 (a real window screenshot); `-Previews` writes the test's own renders to `selftest\generated\`, and a normal

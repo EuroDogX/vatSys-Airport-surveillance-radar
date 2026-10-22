@@ -4765,11 +4765,13 @@ class AirportSurveillanceRadarSelfTest
                 type.GetMethod("RefreshChartMenu", Any).Invoke(window, null);
 
                 // --- the name
-                Check("插件名字是 Airport Surveillance Radar",
+                Check("插件名字仍是 Airport Surveillance Radar",
                     Plugin.PluginName == "Airport Surveillance Radar", Plugin.PluginName);
-                Check("代码里的短名是 asr（标题栏显示 ASR）",
+                Check("Windows 菜单条目是 ARPT SURV Radar",
+                    Plugin.WindowMenuTitle == "ARPT SURV Radar", Plugin.WindowMenuTitle);
+                Check("代码里的短名是 asr（设置文件和路径仍用它）",
                     Plugin.PluginCode == "asr", Plugin.PluginCode);
-                Check("标题栏是 ASR:ICAO（完全没有空格、没有括号）",
+                Check("标题栏仍是 ASR:ICAO",
                     window.Text == "ASR:ZSPD", window.Text);
                 Check("没有任何抬升定时器（全靠延时）",
                     typeof(RunwayWindow).GetMethod("RaiseAboveVatSys", Any) == null

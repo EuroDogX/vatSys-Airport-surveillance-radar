@@ -34,7 +34,10 @@ namespace Asr
     {
         internal const string PluginName = "Airport Surveillance Radar";
 
-        /// <summary>The short name used in code and on the title bar, as "ASR".</summary>
+        /// <summary>The caption in vatSys' Windows menu; the window's own title stays "ASR".</summary>
+        internal const string WindowMenuTitle = "ARPT SURV Radar";
+
+        /// <summary>The short name used in code, as "asr"; settings keys and paths keep using it.</summary>
         internal const string PluginCode = "asr";
         internal const string ConfigFileName = "AirportSurveillanceRadar.config";      // read once, from the build before settings.json
         internal const string LegacyConfigFileName = "AirportRunways.config";  // and once from the name before that
@@ -213,7 +216,7 @@ namespace Asr
                         CustomToolStripMenuItemWindowType.Main
                     })
                     {
-                        var item = new ToolStripMenuItem(PluginName);
+                        var item = new ToolStripMenuItem(WindowMenuTitle);
                         item.Name = "AirportSurveillanceRadarPlugin_Launcher";
                         item.Click += delegate { ShowWindow(); };
 
@@ -2653,7 +2656,6 @@ namespace Asr
                 && int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out whole);
         }
 
-        /// <summary>Shows an airport by ICAO; the airport submenu lands here.</summary>
         /// <summary>The title bar: "ASR:ZSPD" with an airport, just "ASR" without one.</summary>
         private void UpdateTitle()
         {
