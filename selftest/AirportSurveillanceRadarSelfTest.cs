@@ -1034,10 +1034,10 @@ class AirportSurveillanceRadarSelfTest
 
         // --- level text
         Check("on the ground reads GND", TrafficStore.LevelText(0, true) == "GND", TrafficStore.LevelText(0, true));
-        Check("35000 ft reads FL350", TrafficStore.LevelText(35000, false) == "FL350", TrafficStore.LevelText(35000, false));
-        Check("5000 ft reads 5000, with no ft suffix", TrafficStore.LevelText(5000, false) == "5000",
+        Check("35000 ft reads 350", TrafficStore.LevelText(35000, false) == "350", TrafficStore.LevelText(35000, false));
+        Check("5000 ft reads 050, with no ft suffix", TrafficStore.LevelText(5000, false) == "050",
             TrafficStore.LevelText(5000, false));
-        Check("1200 ft reads 1200", TrafficStore.LevelText(1200, false) == "1200",
+        Check("1200 ft reads 012", TrafficStore.LevelText(1200, false) == "012",
             TrafficStore.LevelText(1200, false));
         Check("no level text carries ft",
             TrafficStore.LevelText(5000, false).IndexOf("ft", StringComparison.Ordinal) < 0
@@ -1045,15 +1045,33 @@ class AirportSurveillanceRadarSelfTest
             && TrafficStore.LevelText(0, true).IndexOf("ft", StringComparison.Ordinal) < 0, null);
 
         // --- metric units: metres, km/h and kilometres
-        Check("米制高度：5000 ft → 1520 m",
-            TrafficStore.LevelText(5000, false, true) == "1520",
+        Check("米制高度：5000 ft → 0152（十米为单位）",
+            TrafficStore.LevelText(5000, false, true) == "0152",
             TrafficStore.LevelText(5000, false, true));
-        Check("米制高度：10000 ft 以上也换成米（35000 ft → 10670 m）",
-            TrafficStore.LevelText(35000, false, true) == "10670",
+        Check("米制高度：35000 ft → 1067（十米为单位）",
+            TrafficStore.LevelText(35000, false, true) == "1067",
             TrafficStore.LevelText(35000, false, true));
-        Check("米制速度：140 kt → 259 km/h",
-            new TrafficTarget { GroundSpeedKt = 140 }.SpeedTextFor(true) == "259",
+        Check("英制高度：35318 ft → 353（百米为单位）",
+            TrafficStore.LevelText(35318, false) == "353",
+            TrafficStore.LevelText(35318, false));
+        Check("米制速度：140 kt → 026（十 km/h 为单位）",
+            new TrafficTarget { GroundSpeedKt = 140 }.SpeedTextFor(true) == "026",
             new TrafficTarget { GroundSpeedKt = 140 }.SpeedTextFor(true));
+        Check("英制速度：258 kt → 26（十节为单位）",
+            new TrafficTarget { GroundSpeedKt = 258 }.SpeedTextFor(false) == "26",
+            new TrafficTarget { GroundSpeedKt = 258 }.SpeedTextFor(false));
+
+        var unitDiagram = new RunwayDiagram();
+        var unitTarget = new TrafficTarget();
+        unitDiagram.ToggleAltitudeUnit(unitTarget);
+        Check("中键高度切换只改这一架（不碰全局）",
+            unitTarget.AltitudeFeetOverride == true, null);
+        unitDiagram.ToggleAltitudeUnit(unitTarget);
+        Check("再切一次回到米制", unitTarget.AltitudeFeetOverride == false, null);
+        var speedTarget = new TrafficTarget();
+        unitDiagram.ToggleSpeedUnit(speedTarget);
+        Check("中键速度切换只改这一架（不碰全局）",
+            speedTarget.SpeedKnotsOverride == true, null);
         Check("米制距离：km / NM 都只写数字",
             RunwayDiagram.FormatLabelDistance(18.52, true) == "19"
             && RunwayDiagram.FormatLabelDistance(18.52, false) == "10"
@@ -1655,6 +1673,11 @@ class AirportSurveillanceRadarSelfTest
 
                 diagram.HandoffAcknowledged += onAcknowledged;
                 typeof(RunwayDiagram).GetMethod("OnMouseDown", Any).Invoke(diagram, new object[]
+                {
+                    new MouseEventArgs(MouseButtons.Middle, 1,
+                        (int)Math.Round(symbolAt.X), (int)Math.Round(symbolAt.Y), 0)
+                });
+                typeof(RunwayDiagram).GetMethod("OnMouseUp", Any).Invoke(diagram, new object[]
                 {
                     new MouseEventArgs(MouseButtons.Middle, 1,
                         (int)Math.Round(symbolAt.X), (int)Math.Round(symbolAt.Y), 0)
@@ -2355,13 +2378,13 @@ class AirportSurveillanceRadarSelfTest
                     && RunwayDiagram.VerticalTrend(-RunwayDiagram.TrendThresholdFpm) == -1, null);
 
                 Check("climbing shows the up mark",
-                    RunwayDiagram.LevelTextWithTrend(35000, false, 1800) == "FL350" + RunwayDiagram.ClimbMark,
+                    RunwayDiagram.LevelTextWithTrend(35000, false, 1800) == "350" + RunwayDiagram.ClimbMark,
                     RunwayDiagram.LevelTextWithTrend(35000, false, 1800));
                 Check("descending shows the down mark",
-                    RunwayDiagram.LevelTextWithTrend(5000, false, -1200) == "5000" + RunwayDiagram.DescendMark,
+                    RunwayDiagram.LevelTextWithTrend(5000, false, -1200) == "050" + RunwayDiagram.DescendMark,
                     RunwayDiagram.LevelTextWithTrend(5000, false, -1200));
                 Check("level shows no mark",
-                    RunwayDiagram.LevelTextWithTrend(5000, false, 0) == "5000",
+                    RunwayDiagram.LevelTextWithTrend(5000, false, 0) == "050",
                     RunwayDiagram.LevelTextWithTrend(5000, false, 0));
                 Check("the marks are the two asked for",
                     RunwayDiagram.ClimbMark == "\u2227" && RunwayDiagram.DescendMark == "\u2228",
@@ -3718,8 +3741,8 @@ class AirportSurveillanceRadarSelfTest
                     NormaliseRotation(-20.0) == 340.0 && NormaliseRotation(370.0) == 10.0
                     && NormaliseRotation(0.0) == 0.0 && NormaliseRotation(360.0) == 0.0,
                     NormaliseRotation(-20.0).ToString(CultureInfo.InvariantCulture));
-                Check("the menu has the twenty-eight entries",
-                    menu.Items.Count == 28, menu.Items.Count + " item(s)");
+                Check("the menu has the twenty-nine entries",
+                    menu.Items.Count == 29, menu.Items.Count + " item(s)");
 
                 // Always on top and Start with vatSys have a section of their own, between separators.
                 int alwaysIndex = -1;
@@ -4803,10 +4826,10 @@ class AirportSurveillanceRadarSelfTest
                     && typeof(Plugin).GetMethod("OpenWhenMainWindowReady", Any) != null
                     && typeof(Plugin).GetField("OpenAfterMainWindowMs", Any) == null, null);
 
-                Check("Start with vatSys 默认开、可关掉",
-                    window.StartWithVatSys, "StartWithVatSys=" + window.StartWithVatSys);
+                Check("Start with vatSys 默认关、可打开",
+                    !window.StartWithVatSys, "StartWithVatSys=" + window.StartWithVatSys);
                 type.GetMethod("ToggleStartWithVatSys", Any).Invoke(window, null);
-                Check("关掉后状态跟着变（Save settings 才写盘）", !window.StartWithVatSys, null);
+                Check("打开后状态跟着变（Save settings 才写盘）", window.StartWithVatSys, null);
                 type.GetMethod("ToggleStartWithVatSys", Any).Invoke(window, null);
 
                 Check("窗口用 vatSys 自己的方式置顶",
@@ -4877,15 +4900,17 @@ class AirportSurveillanceRadarSelfTest
                     TrafficStore.RoundToTen(5004) == 5000 && TrafficStore.RoundToTen(5005) == 5010
                     && TrafficStore.RoundToTen(5009) == 5010 && TrafficStore.RoundToTen(5000) == 5000,
                     TrafficStore.RoundToTen(5004) + "/" + TrafficStore.RoundToTen(5005));
-                Check("低位高度按十位显示",
-                    TrafficStore.LevelText(5004, false) == "5000"
-                    && TrafficStore.LevelText(5005, false) == "5010"
-                    && TrafficStore.LevelText(700, false) == "700",
-                    TrafficStore.LevelText(5004, false) + "/" + TrafficStore.LevelText(5005, false));
-                Check("FL 不参与四舍五入",
-                    TrafficStore.LevelText(35004, false) == "FL350"
-                    && TrafficStore.LevelText(35049, false) == "FL350"
-                    && TrafficStore.LevelText(10004, false) == "FL100",
+                Check("高度按百位四舍五入",
+                    TrafficStore.LevelText(5004, false) == "050"
+                    && TrafficStore.LevelText(5049, false) == "050"
+                    && TrafficStore.LevelText(5050, false) == "051"
+                    && TrafficStore.LevelText(700, false) == "007",
+                    TrafficStore.LevelText(5004, false) + "/" + TrafficStore.LevelText(5050, false));
+                Check("英制高度始终三位",
+                    TrafficStore.LevelText(35004, false) == "350"
+                    && TrafficStore.LevelText(35049, false) == "350"
+                    && TrafficStore.LevelText(35050, false) == "351"
+                    && TrafficStore.LevelText(10004, false) == "100",
                     TrafficStore.LevelText(35004, false));
                 Check("地面目标还是 GND", TrafficStore.LevelText(5004, true) == "GND", null);
 
@@ -5070,6 +5095,16 @@ class AirportSurveillanceRadarSelfTest
 
                 type.GetMethod("ToggleCompass", Any).Invoke(window, null);
                 Check("再点一下又关掉", !diagram.ShowCompass, null);
+
+                // --- mouse drag switch
+                var mouseDragToggle = MenuNamed(menu, "Enable mouse drag") as ToolStripMenuItem;
+                Check("菜单有 Enable mouse drag，默认关闭",
+                    mouseDragToggle != null && !mouseDragToggle.Checked && !diagram.MouseDragEnabled,
+                    mouseDragToggle == null ? "not a menu item" : mouseDragToggle.Checked.ToString());
+                type.GetMethod("ToggleMouseDrag", Any).Invoke(window, null);
+                Check("打开后图表自己处理鼠标缩放/拖动",
+                    diagram.MouseDragEnabled && mouseDragToggle.Checked, null);
+                type.GetMethod("ToggleMouseDrag", Any).Invoke(window, null);
 
                 // --- which label cells are shown, per kind of flight
                 var fields = SubmenuNamed(menu, "Label Fields");

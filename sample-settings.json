@@ -1,5 +1,4 @@
 {
-  // Written by the Airport Surveillance Radar plug-in. Sections: settings, colours ("#RRGGBB").
   "settings": {
     "extension": "50",
     "extmarks": "1",
@@ -29,10 +28,11 @@
     "traffic": "1",
     "ground": "0",
     "compass": "0",
+    "mousedrag": "0",
     "followsmr": "1",
     "followrs": "1",
     "ontop": "0",
-    "openonstart": "1",
+    "openonstart": "0",
     "hideabove": "0",
     "hidebelow": "0"
   },

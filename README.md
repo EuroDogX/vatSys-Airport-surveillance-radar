@@ -13,7 +13,7 @@ chart. It reads the runway thresholds from the profile's `Airspace.xml`, centres
 system, and draws the runways, the centreline extensions with their marks and distances, a reminder line,
 range rings, radial bearing lines, compass letters, and the traffic around the field with three-row labels,
 history dots and a velocity vector. It draws only what vatSys hands it: there is no coasting extrapolation,
-no simulation and no second source of airport data. This is v1.7.2.
+no simulation and no second source of airport data. This is v1.8.0.
 
 ## Features
 
@@ -28,7 +28,7 @@ no simulation and no second source of airport data. This is v1.7.2.
 - Seventeen chart colours, each overridable from the right-click menu and saved with the settings in
   `settings.json`.
 - Optional follow of Radar Switcher's SMR airport and rotation.
-- A self test with 649 checks, including pixel-level checks on real renders.
+- A self test with 656 checks, including pixel-level checks on real renders.
 
 ## Requirements
 
@@ -106,7 +106,7 @@ Parallel to Screen         ▸   North Up / North Left / North Right
 Traffic / Ground / Compass
 Altitude filter            ▸   Above ft (blank = off) / Below ft (blank = off)
 ──────────────────────────────
-Always on top / Start with vatSys
+Always on top / Start with vatSys / Enable mouse drag
 ──────────────────────────────
 Save settings
 Reset to profile                colours and settings are re-read from settings.json (nothing written)
@@ -118,6 +118,11 @@ captions, arrows, check marks and the input boxes — uses the profile's `Intera
 matches vatSys' own menus. `Parallel to Screen` has three presets —
 North Up, North Left and North Right; there is no North Down, because the runway pointing down the screen is
 the same picture read from the other end.
+
+**Enable mouse drag** is off by default. With it off the mouse follows vatSys: the middle button pans, and
+the vatSys range/pan keys zoom and move the chart; vatSys' **Display Default** key puts the airport back in
+the centre (the bindings are read from vatSys, not copied). With it on, the chart's own wheel zoom and
+left-button pan/label drag are active.
 
 ### Mouse and keyboard
 
@@ -175,16 +180,19 @@ history dots and a one-minute velocity vector.*
   so no stale aircraft waits out that timeout. A track that really is this controller's is drawn with a **solid dot**
   in the middle; see "Handoffs and jurisdiction" below.
 - **Units**: distance, altitude and speed each have their own switch — **nm / km**, **ft / m** and
-  **kt / km/h**. Defaults: km, m, km/h. In feet mode a level above 10 000 ft is a flight level (FL);
-  in metres mode every level is metres, rounded to 10 m.
+  **kt / km/h**. Defaults: km, m, km/h. Altitude is three digits in hundreds of feet (**353** = 35 300 ft)
+  or four digits in tens of metres (**0642** = 6420 m); speed is two digits in tens of knots (**26** = 260 kt)
+  or three digits in tens of km/h (**088** = 880 km/h). A middle click on one aircraft's altitude cell flips
+  just that aircraft between feet and metres; a middle click on its speed cell flips it between knots and km/h.
+  The window setting is left alone.
 - **Label rows**: `callsign` + `runway`; `type` + `wake` + `distance`; `altitude (+climb/descent arrow)` +
-  `speed`, plus an always-reserved REMARK row at the foot. Altitude shows feet below 10 000 ft (rounded to
-  the nearest 10 ft) and flight levels at and above; distance is in kilometres, with one decimal below 10 km
-  and whole kilometres above. When the flight plan names a landing runway, the distance is measured to its
+  `speed`, plus an always-reserved REMARK row at the foot. Distance is in kilometres, with one decimal below
+  10 km and whole kilometres above. When the flight plan names a landing runway, the distance is measured to its
   threshold; otherwise it is measured to the runway centre.
 - **The runway cell follows the kind of flight**: a departure shows the runway it is leaving from, an arrival
-  the runway it will land on, a local flight the departure runway while it is on the ground and the landing
-  runway once airborne, and anything unrelated the landing runway.
+  the runway it will land on, a local flight the departure runway while it is still on the ground before
+  take-off and the landing runway once it has been airborne (including after landing), and anything unrelated
+  the landing runway.
 - **Leader line**: runs from the middle of the label to the aircraft. It only keeps clear of **actual text**
   (a 3 px margin around the glyphs); an empty remark row, the gaps between fields and any other blank part of
   the label may be crossed.
@@ -293,7 +301,7 @@ With [Radar Switcher](https://github.com/) 1.6.7+ installed (it is optional: wit
 | Labels | per kind (Departure / Arrival / Local / Other), seven cells each, **all on by default** |
 | Units | **km / m / km/h** by default; distance, altitude and speed switch independently |
 | Traffic / ground / compass | traffic **on**, ground **off**, compass **off** |
-| Always on top / Start with vatSys | **off** / **on** |
+| Always on top / Start with vatSys | **off** / **off** |
 | Airport / Rotate follow RS SMR | **on** / **on** when the API is there |
 | Altitude filters | off (both boxes empty) |
 
@@ -339,7 +347,7 @@ src\                          the plug-in sources (C# 5, .NET Framework 4.0 / x8
     ChartColours.cs               the colour table and settings.json
     ValuePrompt.cs                number parsing and formatting for the menu boxes
     Properties\AssemblyInfo.cs    version and InternalsVisibleTo
-selftest\                     the self test (649 checks, no running vatSys)
+selftest\                     the self test (656 checks, no running vatSys)
     AirportSurveillanceRadarSelfTest.cs
     run-selftest.ps1              builds and runs it; writes no images unless -Previews
     preview\preview-readme.png    the picture above, a real window screenshot
@@ -371,7 +379,7 @@ installed `vatSys.exe`, and writes `AirportSurveillanceRadar.dll` and its `.pdb`
 image; stale README copies and any image in `dist\` are removed, and the Internet zone mark (MOTW) is cleared
 from everything it writes.
 
-The assembly version is `1.7.2.0` (`src/Properties/AssemblyInfo.cs`); v1.7.2 is dated 2026-10-22.
+The assembly version is `1.8.0.0` (`src/Properties/AssemblyInfo.cs`); v1.8.0 is dated 2026-10-26.
 
 ### Self test
 
@@ -381,7 +389,7 @@ powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # 
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Previews # also write the PNGs
 ```
 
-**649 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring,
+**656 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring,
 extensions and marks, the reminder line, rings and spokes, label layout and overlap, the per-kind
 label fields (Departure / Arrival / Local / Other, all cells on by default), the three independent unit
 switches (nm/km, ft/m, kt/km/h), the per-runway extension switches, the chart cleared on a vatSys disconnect, traffic colouring, the four

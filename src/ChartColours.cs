@@ -395,7 +395,6 @@ namespace Asr
         {
             var text = new StringBuilder();
             text.AppendLine("{");
-            text.AppendLine("  // Written by the Airport Surveillance Radar plug-in. Sections: settings, colours (\"#RRGGBB\").");
 
             // Keep the colours that other sections of the file hold.
             var others = new List<string>();

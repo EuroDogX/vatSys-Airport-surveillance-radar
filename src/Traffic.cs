@@ -43,6 +43,13 @@ namespace Asr
         public double VerticalSpeedFpm;
         public int AltitudeFt;
         public bool OnGround;
+
+        /// <summary>Per-aircraft unit override: true = feet, false = metres; null = the window setting.</summary>
+        public bool? AltitudeFeetOverride;
+
+        /// <summary>Per-aircraft unit override: true = knots, false = km/h; null = the window setting.</summary>
+        public bool? SpeedKnotsOverride;
+
         public DateTime UpdatedUtc;
         public TrackPoint[] History = new TrackPoint[0];
 
@@ -118,11 +125,12 @@ namespace Asr
             get { return SpeedTextFor(false); }
         }
 
-        /// <summary>Ground speed as a whole number: knots, or km/h when <paramref name="metric"/>.</summary>
+        /// <summary>Ground speed in the label's compact form: tens of knots (2 digits) or tens of km/h (3).</summary>
         public string SpeedTextFor(bool metric)
         {
             double value = metric ? GroundSpeedKt * 1.852 : GroundSpeedKt;
-            return Math.Round(value).ToString("0");
+            int tens = (int)Math.Round(value / 10.0, MidpointRounding.AwayFromZero);
+            return metric ? tens.ToString("000") : tens.ToString("00");
         }
 
         /// <summary>Distance flown in <paramref name="minutes"/> at the current ground speed.</summary>
@@ -326,6 +334,13 @@ namespace Asr
 
             lock (Gate)
             {
+                TrafficTarget previous;
+                if (Targets.TryGetValue(key, out previous) && previous != null)
+                {
+                    target.AltitudeFeetOverride = previous.AltitudeFeetOverride;
+                    target.SpeedKnotsOverride = previous.SpeedKnotsOverride;
+                }
+
                 Targets[key] = target;
             }
         }
@@ -777,11 +792,16 @@ namespace Asr
         {
             if (onGround) return "GND";
 
-            if (metric) return RoundToTen(altitudeFt * 0.3048).ToString("0");
+            if (metric)
+            {
+                // Four digits: ten-thousands, thousands, hundreds, tens of metres (0642 = 6420 m).
+                int tens = (int)Math.Round(altitudeFt * 0.3048 / 10.0, MidpointRounding.AwayFromZero);
+                return tens.ToString("0000");
+            }
 
-            if (altitudeFt >= 10000) return "FL" + Math.Round(altitudeFt / 100.0).ToString("000");
-
-            return RoundToTen(altitudeFt).ToString("0");
+            // Three digits: ten-thousands, thousands, hundreds of feet (353 = 35 300 ft).
+            int hundreds = (int)Math.Round(altitudeFt / 100.0, MidpointRounding.AwayFromZero);
+            return hundreds.ToString("000");
         }
 
         /// <summary>Feet rounded to the nearest ten: 5004 -> 5000, 5005 -> 5010.</summary>

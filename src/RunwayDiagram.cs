@@ -14,6 +14,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Globalization;
+using System.Reflection;
 using System.Text;
 using System.Windows.Forms;
 using vatsys;
@@ -196,6 +197,10 @@ namespace Asr
         private float panY;
         private bool dragging;
         private Point lastMouse;
+        private bool mouseDragEnabled;
+        private bool middlePanning;
+        private bool middleMoved;
+        private Point middleStart;
         private double extensionKm = 10.0;
         private bool extensionMarksVisible = true;
         private bool extensionMarkLabels = true;
@@ -324,6 +329,10 @@ namespace Asr
             /// <summary>The first row cells, which is where the label's own corners sit.</summary>
             public RectangleF CallsignCell;
             public RectangleF RunwayCell;
+
+            /// <summary>The altitude and speed cells, the two a middle click switches units on.</summary>
+            public RectangleF AltitudeCell;
+            public RectangleF SpeedCell;
 
             /// <summary>
             /// The rectangles of the text actually drawn in the label. The leader line may cross the
@@ -1500,6 +1509,27 @@ namespace Asr
             set { showTraffic = value; Invalidate(); }
         }
 
+        /// <summary>
+        /// True when the chart's own mouse zoom/drag is active. False leaves the mouse to the vatSys
+        /// conventions (middle-button pan and the vatSys range/pan keys) and only keeps clicks.
+        /// </summary>
+        internal bool MouseDragEnabled
+        {
+            get { return mouseDragEnabled; }
+            set
+            {
+                mouseDragEnabled = value;
+                if (!value)
+                {
+                    dragging = false;
+                    draggingLabelKey = null;
+                    middlePanning = false;
+                }
+                Cursor = Cursors.Default;
+                Invalidate();
+            }
+        }
+
         /// <summary>The four cardinal letters round the edge of the window, on or off.</summary>
         internal bool ShowCompass
         {
@@ -1662,6 +1692,8 @@ namespace Asr
         {
             base.OnMouseWheel(e);
 
+            if (!mouseDragEnabled) return;
+
             // Zooming about the middle of the window: the pan is left exactly as it is, so a view that
             // was panned somewhere zooms in on that same place instead of jumping back to the airport.
             ZoomAtCentre(NextZoom(rangeNm, e.Delta > 0));
@@ -1777,11 +1809,21 @@ namespace Asr
             base.OnMouseDown(e);
 
             // A middle click on the beam acknowledges a transfer: the flight stops flashing and is drawn
-            // at full strength again. It is the only middle-click action, and it never pans.
+            // at full strength again. On the altitude or speed cell it flips that one aircraft's unit
+            // instead (altitude m/ft, speed km/h/kt), leaving the window setting alone.
             if (e.Button == MouseButtons.Middle)
             {
-                TrafficTarget acknowledged = HitTestSymbol(e.Location);
-                if (acknowledged != null && HandoffAcknowledged != null) HandoffAcknowledged(acknowledged);
+                if (!mouseDragEnabled)
+                {
+                    // vatSys convention: a middle drag pans; the click action waits for the button up.
+                    middlePanning = true;
+                    middleMoved = false;
+                    middleStart = e.Location;
+                    lastMouse = e.Location;
+                    return;
+                }
+
+                HandleMiddleClick(e.Location);
                 return;
             }
 
@@ -1793,6 +1835,8 @@ namespace Asr
             pressed = e.Location;
             pressedMoved = false;
             pressStartedUtc = DateTime.UtcNow;
+
+            if (!mouseDragEnabled) return;
 
             string key;
             LabelBox box;
@@ -1807,12 +1851,44 @@ namespace Asr
             lastMouse = e.Location;
         }
 
+        /// <summary>The middle-click actions: unit switch on a label cell, handoff acknowledgement on the beam.</summary>
+        private void HandleMiddleClick(Point at)
+        {
+            bool altitudeCell;
+            TrafficTarget unitTarget = HitTestUnitCell(at, out altitudeCell);
+            if (unitTarget != null)
+            {
+                if (altitudeCell) ToggleAltitudeUnit(unitTarget);
+                else ToggleSpeedUnit(unitTarget);
+                return;
+            }
+
+            TrafficTarget acknowledged = HitTestSymbol(at);
+            if (acknowledged != null && HandoffAcknowledged != null) HandoffAcknowledged(acknowledged);
+        }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
 
             if (pressed != Point.Empty && (Math.Abs(e.X - pressed.X) > 3 || Math.Abs(e.Y - pressed.Y) > 3))
                 pressedMoved = true;
+
+            if (middlePanning)
+            {
+                if (Math.Abs(e.X - middleStart.X) > 3 || Math.Abs(e.Y - middleStart.Y) > 3)
+                    middleMoved = true;
+
+                if (middleMoved)
+                {
+                    panX += e.X - lastMouse.X;
+                    panY += e.Y - lastMouse.Y;
+                    Invalidate();
+                }
+
+                lastMouse = e.Location;
+                return;
+            }
 
             if (draggingLabelKey != null)
             {
@@ -1846,6 +1922,14 @@ namespace Asr
         protected override void OnMouseUp(MouseEventArgs e)
         {
             base.OnMouseUp(e);
+
+            if (e.Button == MouseButtons.Middle && middlePanning)
+            {
+                bool middleWasClick = !middleMoved;
+                middlePanning = false;
+                if (middleWasClick) HandleMiddleClick(e.Location);
+                return;
+            }
 
             bool wasClick = e.Button == MouseButtons.Left && !pressedMoved && pressed != Point.Empty;
             Point at = pressed;
@@ -1966,6 +2050,110 @@ namespace Asr
             }
 
             return best;
+        }
+
+        /// <summary>The target whose altitude or speed cell is under a point, if any.</summary>
+        private TrafficTarget HitTestUnitCell(Point at, out bool altitudeCell)
+        {
+            altitudeCell = false;
+
+            for (int i = labels.Count - 1; i >= 0; i--)
+            {
+                LabelBox box = labels[i];
+                if (box.Target == null || box.Hidden) continue;
+
+                if (box.AltitudeCell.Contains(at.X, at.Y))
+                {
+                    altitudeCell = true;
+                    return box.Target;
+                }
+
+                if (box.SpeedCell.Contains(at.X, at.Y)) return box.Target;
+            }
+
+            return null;
+        }
+
+        /// <summary>Flips one aircraft between feet and metres, without touching the window setting.</summary>
+        internal void ToggleAltitudeUnit(TrafficTarget target)
+        {
+            if (target == null) return;
+
+            bool feet = target.AltitudeFeetOverride ?? altitudeFeet;
+            target.AltitudeFeetOverride = !feet;
+            Invalidate();
+        }
+
+        /// <summary>Flips one aircraft between knots and km/h, without touching the window setting.</summary>
+        internal void ToggleSpeedUnit(TrafficTarget target)
+        {
+            if (target == null) return;
+
+            bool knots = target.SpeedKnotsOverride ?? speedKnots;
+            target.SpeedKnotsOverride = !knots;
+            Invalidate();
+        }
+
+        /// <summary>
+        /// Handles the vatSys radar keys while mouse drag is off: the profile's RangeInc/RanceDec zoom
+        /// keys and the four Pan keys, read from vatSys' own key settings rather than copied bindings.
+        /// </summary>
+        internal bool HandleVatSysKey(Keys keyData)
+        {
+            if (keyData == Keys.None) return false;
+
+            if (keyData == VatSysKey("RangeInc"))
+            {
+                ZoomAtCentre(rangeNm * 1.1);
+                return true;
+            }
+
+            if (keyData == VatSysKey("RanceDec"))
+            {
+                ZoomAtCentre(rangeNm * 0.9);
+                return true;
+            }
+
+            // vatSys "Display Default": put the airport back in the middle of the window.
+            if (keyData == VatSysKey("DefaultASD"))
+            {
+                CentreView();
+                return true;
+            }
+
+            float stepX = Math.Max(20f, Width * 0.1f);
+            float stepY = Math.Max(20f, Height * 0.1f);
+
+            if (keyData == VatSysKey("PanUp")) { panY += stepY; }
+            else if (keyData == VatSysKey("PanDown")) { panY -= stepY; }
+            else if (keyData == VatSysKey("PanLeft")) { panX += stepX; }
+            else if (keyData == VatSysKey("PanRight")) { panX -= stepX; }
+            else return false;
+
+            Invalidate();
+            return true;
+        }
+
+        /// <summary>One key from vatSys' internal Properties.Keys settings, or Keys.None.</summary>
+        private static Keys VatSysKey(string name)
+        {
+            try
+            {
+                Type keys = typeof(MMI).Assembly.GetType("vatsys.Properties.Keys", false);
+                if (keys == null) return Keys.None;
+
+                PropertyInfo instanceProperty = keys.GetProperty("Default",
+                    BindingFlags.Public | BindingFlags.Static);
+                object instance = instanceProperty == null ? null : instanceProperty.GetValue(null, null);
+                if (instance == null) return Keys.None;
+
+                PropertyInfo key = keys.GetProperty(name, BindingFlags.Public | BindingFlags.Instance);
+                return key == null ? Keys.None : (Keys)key.GetValue(instance, null);
+            }
+            catch
+            {
+                return Keys.None;
+            }
         }
 
         /// <summary>Puts the centre point back in the middle of the window; the zoom is left alone.</summary>
@@ -2614,6 +2802,9 @@ namespace Asr
                 ? TargetDistanceKm(target)
                 : null;
 
+            bool altitudeInFeet = target.AltitudeFeetOverride ?? altitudeFeet;
+            bool speedInKnots = target.SpeedKnotsOverride ?? speedKnots;
+
             string[][] cells = new string[][]
             {
                 new string[]
@@ -2631,9 +2822,9 @@ namespace Asr
                 {
                     // The climb / descent mark rides in the altitude cell, right after the level.
                     ShowLabelField(kind, LabelField.Altitude)
-                        ? LevelTextWithTrend(target.AltitudeFt, target.OnGround, target.VerticalSpeedFpm, !altitudeFeet)
+                        ? LevelTextWithTrend(target.AltitudeFt, target.OnGround, target.VerticalSpeedFpm, !altitudeInFeet)
                         : null,
-                    ShowLabelField(kind, LabelField.Speed) ? target.SpeedTextFor(!speedKnots) : null
+                    ShowLabelField(kind, LabelField.Speed) ? target.SpeedTextFor(!speedInKnots) : null
                 },
                 new string[]
                 {
@@ -2767,9 +2958,13 @@ namespace Asr
                                 : x + gap;
                         }
 
-                        placement.TextCells.Add(new RectangleF(
+                        var cellRect = new RectangleF(
                             x, y + (rowHeight - sizes[row][column].Height) / 2f,
-                            sizes[row][column].Width, sizes[row][column].Height));
+                            sizes[row][column].Width, sizes[row][column].Height);
+                        placement.TextCells.Add(cellRect);
+
+                        if (row == 2 && column == 0) placement.AltitudeCell = cellRect;
+                        if (row == 2 && column == 1) placement.SpeedCell = cellRect;
 
                         g.DrawString(text, rowFont, brush, x, y + (rowHeight - sizes[row][column].Height) / 2f);
 

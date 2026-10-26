@@ -11,7 +11,7 @@ vatSys 插件：把所选机场的跑道画成一张雷达图。
 Airport Surveillance Radar（ASR）是一个 vatSys 插件，把所选机场的跑道画成一张雷达图。它从当前
 profile 的 `Airspace.xml` 读取跑道头坐标，以跑道群中心为视图中心，绘制跑道、带刻度和距离的中线延长线、
 Reminder line、距离环、径向航向线、罗盘方位，以及机场周围的机组——三行标牌、历史轨迹点和速度预测线。
-它只画 vatSys 交给它的内容：不做断线外推、不做模拟，也不使用第二份机场数据。当前版本 v1.7.2。
+它只画 vatSys 交给它的内容：不做断线外推、不做模拟，也不使用第二份机场数据。当前版本 v1.8.0。
 
 ## 功能特性
 
@@ -21,7 +21,7 @@ Reminder line、距离环、径向航向线、罗盘方位，以及机场周围�
 - 移交与管辖的绘制：机组色实心点、`transnotify` 点、65% 不透明、13 秒闪烁和满 1 分钟自动恢复。
 - 17 项图表颜色，均可在右键菜单里改，并随设置一起存进 `settings.json`。
 - 可选跟随 Radar Switcher 的 SMR 机场与旋转角。
-- 649 项自测检查，含真实渲染的像素级检查。
+- 656 项自测检查，含真实渲染的像素级检查。
 
 ## 环境要求
 
@@ -96,7 +96,7 @@ Parallel to Screen         ▸   North Up / North Left / North Right
 Traffic / Ground / Compass
 Altitude filter            ▸   Above ft (blank = off) / Below ft (blank = off)
 ──────────────────────────────
-Always on top / Start with vatSys
+Always on top / Start with vatSys / Enable mouse drag
 ──────────────────────────────
 Save settings
 Reset to profile                颜色与其余设置都按插件目录下的 settings.json 重读一次（不写盘）
@@ -106,6 +106,10 @@ Reset to profile                颜色与其余设置都按插件目录下的 se
 （高亮项用 `Window Button Depressed`）；所有项目——标题、箭头、勾选标记和输入框——都用 profile 的
 `Interactive Text` 颜色，和 vatSys 自己的菜单一致。`Parallel to Screen` 只有三个预设——North Up、North Left、
 North Right；没有 North Down，因为跑道头朝下和朝上是同一张图，只是从另一端读。
+
+**Enable mouse drag** 默认关闭。关闭时鼠标沿用 vatSys 的习惯：中键拖动平移，vatSys 自己的
+RangeInc/RanceDec 缩放键和四个 Pan 键移动图表，**Display Default** 键把机场放回中心（键位直接从 vatSys
+读取，不复制一份）。打开后才是图表自己的滚轮缩放、左键平移/拖标牌。
 
 ### 鼠标与键盘
 
@@ -152,17 +156,18 @@ vatSys 的 **Windows 菜单**里窗口叫 **`ARPT SURV Radar`**；窗口自己�
   一次报的位置上，超过 **30 秒**没有更新的航迹会从图上消失。**vatSys 断线时窗口里的机组立刻清空**，不必等
   这个超时。管辖中的机组信标中间画成**实心点**，见下面的“移交与管辖”。
 - **单位**：距离、高度、速度**各自独立**选——**nm / km**、**ft / m**、**kt / km/h**。默认 km、m、km/h。
-  英制高度下 10 000 ft 以上写飞行高度层 FL；米制高度下所有高度都用米（精确到 10 m）。
+  英制高度是三位、以百英尺为单位（**353** = 35 300 ft）；米制高度是四位、以十米为单位（**0642** = 6420 m）。
+  速度英制两位、以十节为单位（**26** = 260 kt）；米制三位、以十 km/h 为单位（**088** = 880 km/h）。
+  中键点某一架的高度格只切换这一架的英尺/米，点速度格只切换这一架的节/km/h；窗口的全局单位设置不受影响。
 - **标牌三行**：
   1. `呼号` + `跑道`
   2. `机型` + `尾流` + `距离`
   3. `高度(+升降箭头)` + `速度`
 
-  最下面还有一行 REMARK，即使为空也保留位置。高度在 10 000 ft 以下按英尺显示（四舍五入到 10 ft），
-  10 000 ft 及以上用飞行高度层（FL）；距离以公里计，10 km 以下保留一位小数，10 km 及以上取整。飞行计划
-  有着陆跑道时，距离量到该跑道头；没有时量到跑道群中心。
-- **跑道格按机组类型取内容**：离场机组显示**起飞跑道**，进场机组显示**着陆跑道**，本场机组在地面上显示
-  起飞跑道、升空后显示着陆跑道，与本场无关的机组显示着陆跑道。
+  最下面还有一行 REMARK，即使为空也保留位置。距离以公里计，10 km 以下保留一位小数，10 km 及以上取整。
+  飞行计划有着陆跑道时，距离量到该跑道头；没有时量到跑道群中心。
+- **跑道格按机组类型取内容**：离场机组显示**起飞跑道**，进场机组显示**着陆跑道**，本场机组在起飞前
+  显示起飞跑道、曾经升空后（包括再次落地）显示着陆跑道，与本场无关的机组显示着陆跑道。
 - **标牌引线**：从标牌正中连向飞机。只有遇到**实际文字**时才在文字外围让开 3 px；空白的 REMARK 行、
   字段之间的空隙以及标牌内的其它空白区域都可以穿过。
 - **REMARK 只在管辖范围内可编辑**：飞机由本席位管辖（含正在移交出去、尚未被对方接收）时，点标牌最下方
@@ -259,7 +264,7 @@ vatSys 的 **Windows 菜单**里窗口叫 **`ARPT SURV Radar`**；窗口自己�
 | 标牌 | 按机组类型（Departure / Arrival / Local / Other）各七格，**默认全部显示** |
 | 单位 | 默认 **km / m / km/h**；距离、高度、速度各自独立切换 |
 | 流量 / 地面 / 罗盘 | 流量**开**、地面**关**、罗盘**关** |
-| Always on top / Start with vatSys | **关** / **开** |
+| Always on top / Start with vatSys | **关** / **关** |
 | Airport / Rotate follow RS SMR | **开** / 有 API 时**开** |
 | 高度过滤 | 关（Above/Below 留空） |
 
@@ -300,7 +305,7 @@ src\                          插件源码（C# 5，.NET Framework 4.0 / x86）
     ChartColours.cs               颜色表与 settings.json 读写
     ValuePrompt.cs                数值输入解析/格式化
     Properties\AssemblyInfo.cs    版本与 InternalsVisibleTo
-selftest\                     自测程序（649 项检查，无需运行中的 vatSys）
+selftest\                     自测程序（656 项检查，无需运行中的 vatSys）
     AirportSurveillanceRadarSelfTest.cs
     run-selftest.ps1              编译并运行；默认不输出图片，-Previews 才写图
     preview\preview-readme.png    上面那张预览图（真实窗口截图）
@@ -331,7 +336,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 输出 `AirportSurveillanceRadar.dll` 和 `.pdb`。构建不产生也不复制任何图片；`dist\` 里旧的 README 副本
 和任何图片都会被清掉，写出的文件还会解除“下载文件”标记（MOTW）。
 
-程序集版本是 `1.7.2.0`（`src/Properties/AssemblyInfo.cs`）；v1.7.2 的日期是 2026-10-22。
+程序集版本是 `1.8.0.0`（`src/Properties/AssemblyInfo.cs`）；v1.8.0 的日期是 2026-10-26。
 
 ### 自测
 
@@ -341,7 +346,7 @@ powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # 
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Previews # 顺便写出 PNG
 ```
 
-**649 项检查**，覆盖：坐标/方位/投影与北朝上的几何、跑道中心点、延长线与刻度、Reminder line、距离环与
+**656 项检查**，覆盖：坐标/方位/投影与北朝上的几何、跑道中心点、延长线与刻度、Reminder line、距离环与
 辐条、标牌排布与重叠、按机组类型（Departure/Arrival/Local/Other）的标牌字段开关（默认全开）、三个量度各自独立的单位切换（nm/km、ft/m、kt/km/h）、每个跑道端独立的延长线开关（默认全开、不写盘）、vatSys 断线后立刻清空窗口、颜色分色、移交与管辖的四种状态（实心点、transnotify、
 闪烁、65% 不透明、1 分钟自动恢复与中键恢复）、实际控制还要求 FDR 处于 CONT、计划更新驱动的即时重算、圆环始终机组色、只有标牌和中心点
 闪、轨迹点/预测线不变色不闪烁但接收后立刻同步变暗、管辖中的预测线在圆内裁掉只留圆点、重合轨迹点隐藏、中心点跟随

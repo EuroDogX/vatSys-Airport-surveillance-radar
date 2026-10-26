@@ -727,6 +727,7 @@ namespace Asr
         private ToolStripMenuItem trafficItem;
         private ToolStripMenuItem groundItem;
         private ToolStripMenuItem compassItem;
+        private ToolStripMenuItem mouseDragItem;
         private ToolStripMenuItem alwaysOnTopItem;
         private ToolStripMenuItem saveSettingsItem;
         private ToolStripMenuItem startWithVatSysItem;
@@ -1130,6 +1131,10 @@ namespace Asr
             compassItem.CheckOnClick = false;
             compassItem.Click += delegate { ToggleCompass(); };
 
+            mouseDragItem = new ToolStripMenuItem("Enable mouse drag");
+            mouseDragItem.CheckOnClick = false;
+            mouseDragItem.Click += delegate { ToggleMouseDrag(); };
+
             startWithVatSysItem = new ToolStripMenuItem("Start with vatSys");
             startWithVatSysItem.Click += delegate { ToggleStartWithVatSys(); };
 
@@ -1230,6 +1235,7 @@ namespace Asr
             chartMenu.Items.Add(new ToolStripSeparator());
             chartMenu.Items.Add(alwaysOnTopItem);
             chartMenu.Items.Add(startWithVatSysItem);
+            chartMenu.Items.Add(mouseDragItem);
             chartMenu.Items.Add(new ToolStripSeparator());
             chartMenu.Items.Add(saveSettingsItem);
             chartMenu.Items.Add(coloursResetItem);
@@ -1507,6 +1513,7 @@ namespace Asr
             trafficItem.Checked = diagram.ShowTraffic;
             groundItem.Checked = diagram.ShowGround;
             compassItem.Checked = diagram.ShowCompass;
+            mouseDragItem.Checked = diagram.MouseDragEnabled;
 
             startWithVatSysItem.Checked = startWithVatSys;
             alwaysOnTopItem.Checked = alwaysOnTop;
@@ -1763,6 +1770,14 @@ namespace Asr
             Repaint();
         }
 
+        /// <summary>Chart mouse zoom/drag on or off; off leaves the mouse to the vatSys conventions.</summary>
+        private void ToggleMouseDrag()
+        {
+            diagram.MouseDragEnabled = !diagram.MouseDragEnabled;
+            mouseDragItem.Checked = diagram.MouseDragEnabled;
+            Repaint();
+        }
+
         // ------------------------------------------------------------------ clicks that vatSys owns
 
         // The chart only says which aircraft was clicked; what happens next is vatSys' own doing, which is
@@ -1837,6 +1852,12 @@ namespace Asr
             if (keyData == Keys.F6)
             {
                 OpenContactMe();
+                return true;
+            }
+
+            // Mouse drag off: the vatSys radar keys (range and pan) drive this chart instead.
+            if (diagram != null && !diagram.MouseDragEnabled && diagram.HandleVatSysKey(keyData))
+            {
                 return true;
             }
 
@@ -2022,7 +2043,7 @@ namespace Asr
         private bool coloursChanged;
 
         /// <summary>Open the window after vatSys has started; settings.json holds the answer.</summary>
-        private bool startWithVatSys = true;
+        private bool startWithVatSys = false;
 
         /// <summary>Always on top: on or off. Read by the poll, so the self test can drive it.</summary>
         internal bool AlwaysOnTop
@@ -2443,13 +2464,14 @@ namespace Asr
             diagram.ShowTraffic = true;
             diagram.ShowGround = false;
             diagram.ShowCompass = false;
+            diagram.MouseDragEnabled = false;
             diagram.HideAboveFt = 0;
             diagram.HideBelowFt = 0;
 
             followSmr = true;
             followRs = true;
             alwaysOnTop = false;
-            startWithVatSys = true;
+            startWithVatSys = false;
         }
         // The defaults this build always starts with.
         internal const double DefaultExtensionKm = 50.0;
@@ -2503,6 +2525,7 @@ namespace Asr
             values["traffic"] = diagram.ShowTraffic ? "1" : "0";
             values["ground"] = diagram.ShowGround ? "1" : "0";
             values["compass"] = diagram.ShowCompass ? "1" : "0";
+            values["mousedrag"] = diagram.MouseDragEnabled ? "1" : "0";
             values["followsmr"] = followSmr ? "1" : "0";
             values["followrs"] = followRs ? "1" : "0";
             values["ontop"] = alwaysOnTop ? "1" : "0";
@@ -2628,6 +2651,7 @@ namespace Asr
             if (saved.TryGetValue("traffic", out text)) diagram.ShowTraffic = text != "0";
             if (saved.TryGetValue("ground", out text)) diagram.ShowGround = text != "0";
             if (saved.TryGetValue("compass", out text)) diagram.ShowCompass = text != "0";
+            if (saved.TryGetValue("mousedrag", out text)) diagram.MouseDragEnabled = text != "0";
             if (saved.TryGetValue("ontop", out text)) alwaysOnTop = text != "0";
             if (saved.TryGetValue("followsmr", out text)) followSmr = text != "0";
             if (saved.TryGetValue("followrs", out text)) followRs = text != "0";
