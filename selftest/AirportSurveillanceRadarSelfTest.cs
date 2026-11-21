@@ -1845,6 +1845,7 @@ class AirportSurveillanceRadarSelfTest
                 }
 
                 // --- dragging a label
+                diagram.MouseDragEnabled = true;
                 RunwayDiagram.LabelBox beforeDrag = FindLabel(diagram.LastLabels, "CCA1501");
                 Check("the arrival has a label to drag", beforeDrag != null, null);
 
@@ -1912,6 +1913,29 @@ class AirportSurveillanceRadarSelfTest
                 Check("the leader length clamps at 4 px", Math.Abs(diagram.LeaderLength - 4) < 1e-9,
                     diagram.LeaderLength.ToString(CultureInfo.InvariantCulture));
                 diagram.LeaderLength = 22;
+                diagram.MouseDragEnabled = false;
+
+                // --- vatSys label placement: 16 directions, 3 leader lengths, western half flips left
+                var vatSysOffset = new TrafficTarget { LabelDirection = 4, LabelLeaderLength = 0 };
+                var place = typeof(RunwayDiagram).GetMethod("VatSysLabelOffset", Any);
+                var south = (PointF)place.Invoke(diagram, new object[]
+                    { vatSysOffset, new PointF(100, 100), 60f, 40f, 10f, false });
+                Check("vatSys 标牌：方向 4（正南）长度 0 → 锚点下 5 px",
+                    Math.Abs(south.X) < 0.01 && Math.Abs(south.Y + 5) < 0.01, south.ToString());
+
+                vatSysOffset.LabelDirection = 8;
+                var west = (PointF)place.Invoke(diagram, new object[]
+                    { vatSysOffset, new PointF(100, 100), 60f, 40f, 10f, false });
+                Check("vatSys 标牌：方向 8（正西）整框左移一个宽度",
+                    Math.Abs(west.X + 65) < 0.01 && Math.Abs(west.Y + 10) < 0.01, west.ToString());
+
+                vatSysOffset.LabelDirection = 0;
+                vatSysOffset.LabelLeaderLength = 2;
+                var eastOffset = (PointF)place.Invoke(diagram, new object[]
+                    { vatSysOffset, new PointF(100, 100), 60f, 40f, 10f, false });
+                Check("vatSys 标牌：方向 0（正东）长度 2 → 75 px",
+                    Math.Abs(eastOffset.X - 75) < 0.01 && Math.Abs(eastOffset.Y + 10) < 0.01,
+                    eastOffset.ToString());
 
                 // --- the leader line is set in minutes, in half-minute steps
                 diagram.VectorMinutes = 1.5;

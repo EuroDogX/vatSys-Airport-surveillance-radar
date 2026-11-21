@@ -1,4 +1,4 @@
-// ChartColours.cs — the colour of everything drawn on the chart, by name.
+// Color.cs — the colour of everything drawn on the chart, by name.
 //
 // Every entry starts as the colour the profile itself uses (see RunwayDiagram.ApplyTheme); the user can
 // override any of them from the right-click menu, and everything is kept in settings.json next to

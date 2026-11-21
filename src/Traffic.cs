@@ -50,6 +50,10 @@ namespace Asr
         /// <summary>Per-aircraft unit override: true = knots, false = km/h; null = the window setting.</summary>
         public bool? SpeedKnotsOverride;
 
+        /// <summary>vatSys-style label position: 16 steps of 22.5 degrees and 0-2 leader steps of 35 px.</summary>
+        public int? LabelDirection;
+        public int? LabelLeaderLength;
+
         public DateTime UpdatedUtc;
         public TrackPoint[] History = new TrackPoint[0];
 
@@ -339,9 +343,30 @@ namespace Asr
                 {
                     target.AltitudeFeetOverride = previous.AltitudeFeetOverride;
                     target.SpeedKnotsOverride = previous.SpeedKnotsOverride;
+                    target.LabelDirection = previous.LabelDirection;
+                    target.LabelLeaderLength = previous.LabelLeaderLength;
                 }
 
                 Targets[key] = target;
+            }
+        }
+
+        /// <summary>
+        /// Commits a vatSys-style label position to the live target. The object the drag started on can
+        /// have been replaced by a radar update while the label was moving, so the store's current
+        /// target is the one that must change.
+        /// </summary>
+        internal static void SetLabelPosition(string key, int direction, int length)
+        {
+            if (string.IsNullOrEmpty(key)) return;
+
+            lock (Gate)
+            {
+                TrafficTarget target;
+                if (!Targets.TryGetValue(key, out target) || target == null) return;
+
+                target.LabelDirection = direction;
+                target.LabelLeaderLength = length;
             }
         }
 

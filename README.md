@@ -1,6 +1,7 @@
 ﻿# Airport Surveillance Radar (ASR)
 
-A vatSys plug-in that draws one airport's runways as a radar-style chart.
+A lightweight vatSys plug-in for tower controllers. It serves a purpose similar to the APP Window in
+EuroScope's Ground Radar Plugin, with more features.
 
 English | [中文](README_ZH.md)
 
@@ -8,12 +9,13 @@ English | [中文](README_ZH.md)
 ![platform](https://img.shields.io/badge/platform-vatSys-informational)
 ![.NET](https://img.shields.io/badge/.NET_Framework-4.7.2-informational)
 
-Airport Surveillance Radar (ASR) is a vatSys plug-in that draws one airport's runways as a radar-style
-chart. It reads the runway thresholds from the profile's `Airspace.xml`, centres the view on the runway
-system, and draws the runways, the centreline extensions with their marks and distances, a reminder line,
-range rings, radial bearing lines, compass letters, and the traffic around the field with three-row labels,
+Airport Surveillance Radar (ASR) is a lightweight vatSys plug-in for tower controllers, comparable to the
+APP Window in EuroScope's Ground Radar Plugin. It reads the runway thresholds from the profile's
+`Airspace.xml`, centres the view on the runway system, and draws the runways, the centreline extensions with
+their marks and distances, a reminder line, range rings, radial bearing lines, compass letters, and the
+traffic around the field with three-row labels,
 history dots and a velocity vector. It draws only what vatSys hands it: there is no coasting extrapolation,
-no simulation and no second source of airport data. This is v1.8.0.
+no simulation and no second source of airport data. This is v1.8.1.
 
 ## Features
 
@@ -28,7 +30,7 @@ no simulation and no second source of airport data. This is v1.8.0.
 - Seventeen chart colours, each overridable from the right-click menu and saved with the settings in
   `settings.json`.
 - Optional follow of Radar Switcher's SMR airport and rotation.
-- A self test with 656 checks, including pixel-level checks on real renders.
+- A self test with 659 checks, including pixel-level checks on real renders.
 
 ## Requirements
 
@@ -121,8 +123,10 @@ the same picture read from the other end.
 
 **Enable mouse drag** is off by default. With it off the mouse follows vatSys: the middle button pans, and
 the vatSys range/pan keys zoom and move the chart; vatSys' **Display Default** key puts the airport back in
-the centre (the bindings are read from vatSys, not copied). With it on, the chart's own wheel zoom and
-left-button pan/label drag are active.
+the centre (the bindings are read from vatSys, not copied). A **right click on an aircraft symbol** starts
+vatSys' label move: the label stays where it is, while a preview line, rectangle and an X at the anchor show
+the new position. Moving chooses one of 16 directions and one of three leader lengths; a second right click
+commits. With mouse drag on, the chart's own wheel zoom and left-button pan/label drag are active instead.
 
 ### Mouse and keyboard
 
@@ -340,14 +344,15 @@ Bearing lines radiate from the middle of the runway system; they need the range 
 ```text
 src\                          the plug-in sources (C# 5, .NET Framework 4.0 / x86)
     AirportSurveillanceRadar.cs   entry point, window, right-click menu, settings
-    RunwayDiagram.cs              the chart control: geometry, drawing, labels, input
+    RunwayDiagram.cs              the chart control: geometry, chart drawing, input
+    TrafficDraws.cs               targets, labels, velocity vectors, history trails
     RunwayData.cs                 Airspace.xml and runway data
     Traffic.cs                    targets, tracks and the plan snapshot
     FlightPlans.cs                flight plan lookup by callsign
-    ChartColours.cs               the colour table and settings.json
+    Color.cs                      the colour table and settings.json
     ValuePrompt.cs                number parsing and formatting for the menu boxes
     Properties\AssemblyInfo.cs    version and InternalsVisibleTo
-selftest\                     the self test (656 checks, no running vatSys)
+selftest\                     the self test (659 checks, no running vatSys)
     AirportSurveillanceRadarSelfTest.cs
     run-selftest.ps1              builds and runs it; writes no images unless -Previews
     preview\preview-readme.png    the picture above, a real window screenshot
@@ -379,7 +384,7 @@ installed `vatSys.exe`, and writes `AirportSurveillanceRadar.dll` and its `.pdb`
 image; stale README copies and any image in `dist\` are removed, and the Internet zone mark (MOTW) is cleared
 from everything it writes.
 
-The assembly version is `1.8.0.0` (`src/Properties/AssemblyInfo.cs`); v1.8.0 is dated 2026-10-26.
+The assembly version is `1.8.1.0` (`src/Properties/AssemblyInfo.cs`); v1.8.1 is dated 2026-11-21.
 
 ### Self test
 
@@ -389,8 +394,8 @@ powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # 
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Previews # also write the PNGs
 ```
 
-**656 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring,
-extensions and marks, the reminder line, rings and spokes, label layout and overlap, the per-kind
+**659 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring,
+extensions and marks, the reminder line, rings and spokes, label layout, the per-kind
 label fields (Departure / Arrival / Local / Other, all cells on by default), the three independent unit
 switches (nm/km, ft/m, kt/km/h), the per-runway extension switches, the chart cleared on a vatSys disconnect, traffic colouring, the four
 handoff/jurisdiction states (solid dot, transnotify,
@@ -407,8 +412,9 @@ plus a few pixel-level checks on real renders. The README picture is `selftest\p
 (a real window screenshot); `-Previews` writes the test's own renders to `selftest\generated\`, and a normal
 run writes no images at all.
 
-The script compiles the test against `dist\AirportSurveillanceRadar.dll` and a copy of `vatSys.exe`, then runs
-it in a scratch folder; it does not start vatSys. `-Rebuild` runs `build.ps1` first, `-SkipRun` builds only,
+The script compiles the test against `dist\AirportSurveillanceRadar.dll` and the installed `vatSys.exe`, then
+runs it in a scratch folder whose vatSys files are hard links to the installation (nothing is copied into
+`selftest\bin`); it does not start vatSys. `-Rebuild` runs `build.ps1` first, `-SkipRun` builds only,
 `-RunDir` puts the scratch folder elsewhere, `-KeepRunDir` keeps it, and `-Previews` writes the PNGs.
 
 ## Troubleshooting
