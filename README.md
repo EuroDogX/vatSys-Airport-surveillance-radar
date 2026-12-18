@@ -15,7 +15,7 @@ APP Window in EuroScope's Ground Radar Plugin. It reads the runway thresholds fr
 their marks and distances, a reminder line, range rings, radial bearing lines, compass letters, and the
 traffic around the field with three-row labels,
 history dots and a velocity vector. It draws only what vatSys hands it: there is no coasting extrapolation,
-no simulation and no second source of airport data. This is v1.8.1.
+no simulation and no second source of airport data. This is v1.8.2.
 
 ## Features
 
@@ -30,7 +30,7 @@ no simulation and no second source of airport data. This is v1.8.1.
 - Seventeen chart colours, each overridable from the right-click menu and saved with the settings in
   `settings.json`.
 - Optional follow of Radar Switcher's SMR airport and rotation.
-- A self test with 659 checks, including pixel-level checks on real renders.
+- A self test with 664 checks, including pixel-level checks on real renders.
 
 ## Requirements
 
@@ -352,7 +352,7 @@ src\                          the plug-in sources (C# 5, .NET Framework 4.0 / x8
     Color.cs                      the colour table and settings.json
     ValuePrompt.cs                number parsing and formatting for the menu boxes
     Properties\AssemblyInfo.cs    version and InternalsVisibleTo
-selftest\                     the self test (659 checks, no running vatSys)
+selftest\                     the self test (664 checks, no running vatSys)
     AirportSurveillanceRadarSelfTest.cs
     run-selftest.ps1              builds and runs it; writes no images unless -Previews
     preview\preview-readme.png    the picture above, a real window screenshot
@@ -384,7 +384,7 @@ installed `vatSys.exe`, and writes `AirportSurveillanceRadar.dll` and its `.pdb`
 image; stale README copies and any image in `dist\` are removed, and the Internet zone mark (MOTW) is cleared
 from everything it writes.
 
-The assembly version is `1.8.1.0` (`src/Properties/AssemblyInfo.cs`); v1.8.1 is dated 2026-11-21.
+The assembly version is `1.8.2.0` (`src/Properties/AssemblyInfo.cs`); v1.8.2 is dated 2026-12-18.
 
 ### Self test
 
@@ -394,7 +394,7 @@ powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # 
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Previews # also write the PNGs
 ```
 
-**659 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring,
+**664 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring,
 extensions and marks, the reminder line, rings and spokes, label layout, the per-kind
 label fields (Departure / Arrival / Local / Other, all cells on by default), the three independent unit
 switches (nm/km, ft/m, kt/km/h), the per-runway extension switches, the chart cleared on a vatSys disconnect, traffic colouring, the four

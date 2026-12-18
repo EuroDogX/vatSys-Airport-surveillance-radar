@@ -12,7 +12,7 @@ Airport Surveillance Radar（ASR）是面向塔台管制员的轻量级 vatSys �
 Radar Plugin 的 APP Window。它从当前 profile 的 `Airspace.xml` 读取跑道头坐标，以跑道群中心为视图中心，
 绘制跑道、带刻度和距离的中线延长线、Reminder line、距离环、径向航向线、罗盘方位，以及机场周围的机组——
 三行标牌、历史轨迹点和速度预测线。
-它只画 vatSys 交给它的内容：不做断线外推、不做模拟，也不使用第二份机场数据。当前版本 v1.8.1。
+它只画 vatSys 交给它的内容：不做断线外推、不做模拟，也不使用第二份机场数据。当前版本 v1.8.2。
 
 ## 功能特性
 
@@ -22,7 +22,7 @@ Radar Plugin 的 APP Window。它从当前 profile 的 `Airspace.xml` 读取跑�
 - 移交与管辖的绘制：机组色实心点、`transnotify` 点、65% 不透明、13 秒闪烁和满 1 分钟自动恢复。
 - 17 项图表颜色，均可在右键菜单里改，并随设置一起存进 `settings.json`。
 - 可选跟随 Radar Switcher 的 SMR 机场与旋转角。
-- 659 项自测检查，含真实渲染的像素级检查。
+- 664 项自测检查，含真实渲染的像素级检查。
 
 ## 环境要求
 
@@ -309,7 +309,7 @@ src\                          插件源码（C# 5，.NET Framework 4.0 / x86）
     Color.cs                      颜色表与 settings.json 读写
     ValuePrompt.cs                数值输入解析/格式化
     Properties\AssemblyInfo.cs    版本与 InternalsVisibleTo
-selftest\                     自测程序（659 项检查，无需运行中的 vatSys）
+selftest\                     自测程序（664 项检查，无需运行中的 vatSys）
     AirportSurveillanceRadarSelfTest.cs
     run-selftest.ps1              编译并运行；默认不输出图片，-Previews 才写图
     preview\preview-readme.png    上面那张预览图（真实窗口截图）
@@ -340,7 +340,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 输出 `AirportSurveillanceRadar.dll` 和 `.pdb`。构建不产生也不复制任何图片；`dist\` 里旧的 README 副本
 和任何图片都会被清掉，写出的文件还会解除“下载文件”标记（MOTW）。
 
-程序集版本是 `1.8.1.0`（`src/Properties/AssemblyInfo.cs`）；v1.8.1 的日期是 2026-11-21。
+程序集版本是 `1.8.2.0`（`src/Properties/AssemblyInfo.cs`）；v1.8.2 的日期是 2026-12-18。
 
 ### 自测
 
@@ -350,7 +350,7 @@ powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # 
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Previews # 顺便写出 PNG
 ```
 
-**659 项检查**，覆盖：坐标/方位/投影与北朝上的几何、跑道中心点、延长线与刻度、Reminder line、距离环与
+**664 项检查**，覆盖：坐标/方位/投影与北朝上的几何、跑道中心点、延长线与刻度、Reminder line、距离环与
 辐条、标牌排布、按机组类型（Departure/Arrival/Local/Other）的标牌字段开关（默认全开）、三个量度各自独立的单位切换（nm/km、ft/m、kt/km/h）、每个跑道端独立的延长线开关（默认全开、不写盘）、vatSys 断线后立刻清空窗口、颜色分色、移交与管辖的四种状态（实心点、transnotify、
 闪烁、65% 不透明、1 分钟自动恢复与中键恢复）、实际控制还要求 FDR 处于 CONT、计划更新驱动的即时重算、圆环始终机组色、只有标牌和中心点
 闪、轨迹点/预测线不变色不闪烁但接收后立刻同步变暗、管辖中的预测线在圆内裁掉只留圆点、重合轨迹点隐藏、中心点跟随

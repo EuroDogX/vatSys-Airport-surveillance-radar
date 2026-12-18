@@ -1060,6 +1060,21 @@ class AirportSurveillanceRadarSelfTest
         Check("英制速度：258 kt → 26（十节为单位）",
             new TrafficTarget { GroundSpeedKt = 258 }.SpeedTextFor(false) == "26",
             new TrafficTarget { GroundSpeedKt = 258 }.SpeedTextFor(false));
+        Check("NaN 速度显示 ++ 而不是 -2147483648",
+            new TrafficTarget { GroundSpeedKt = double.NaN }.SpeedTextFor(false) == "++",
+            new TrafficTarget { GroundSpeedKt = double.NaN }.SpeedTextFor(false));
+        Check("无穷速度显示 ++",
+            new TrafficTarget { GroundSpeedKt = double.PositiveInfinity }.SpeedTextFor(true) == "++",
+            new TrafficTarget { GroundSpeedKt = double.PositiveInfinity }.SpeedTextFor(true));
+        Check("负速度（未知）显示 ++",
+            new TrafficTarget { GroundSpeedKt = -1 }.SpeedTextFor(false) == "++",
+            new TrafficTarget { GroundSpeedKt = -1 }.SpeedTextFor(false));
+        Check("995 kt 超出两位显示 ++",
+            new TrafficTarget { GroundSpeedKt = 995 }.SpeedTextFor(false) == "++",
+            new TrafficTarget { GroundSpeedKt = 995 }.SpeedTextFor(false));
+        Check("NaN 速度不画预测线",
+            TrafficStore.PredictionNm(double.NaN, 1.0) == 0.0,
+            TrafficStore.PredictionNm(double.NaN, 1.0).ToString(CultureInfo.InvariantCulture));
 
         var unitDiagram = new RunwayDiagram();
         var unitTarget = new TrafficTarget();

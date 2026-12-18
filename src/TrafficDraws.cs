@@ -930,7 +930,7 @@ namespace Asr
         /// </summary>
         private void DrawPrediction(Graphics g, TrafficTarget target, Color colour)
         {
-            if (vectorMinutes <= 0 || target.GroundSpeedKt <= 0) return;
+            if (vectorMinutes <= 0 || !(target.GroundSpeedKt > 0)) return;
 
             double perMinute = TrafficStore.PredictionNm(target.GroundSpeedKt, 1.0);
             if (perMinute <= 0) return;

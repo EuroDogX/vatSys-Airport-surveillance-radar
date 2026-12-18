@@ -132,8 +132,18 @@ namespace Asr
         /// <summary>Ground speed in the label's compact form: tens of knots (2 digits) or tens of km/h (3).</summary>
         public string SpeedTextFor(bool metric)
         {
-            double value = metric ? GroundSpeedKt * 1.852 : GroundSpeedKt;
-            int tens = (int)Math.Round(value / 10.0, MidpointRounding.AwayFromZero);
+            // vatSys can hand over a non-finite GroundSpeed: its CalculateGroundSpeed divides by the
+            // time since the last history point, which is zero when two points share a timestamp.
+            // Casting NaN/Infinity to int gives Int32.MinValue ("-2147483648"), so show vatSys' own
+            // overflow marker instead and never let a bad double reach the formatter.
+            double knots = GroundSpeedKt;
+            if (double.IsNaN(knots) || double.IsInfinity(knots) || knots < 0.0) return "++";
+
+            double value = metric ? knots * 1.852 : knots;
+            double rounded = Math.Round(value / 10.0, MidpointRounding.AwayFromZero);
+            if (rounded > (metric ? 999.0 : 99.0)) return "++";
+
+            int tens = (int)rounded;
             return metric ? tens.ToString("000") : tens.ToString("00");
         }
 
@@ -797,7 +807,8 @@ namespace Asr
         /// <summary>Distance covered in <paramref name="minutes"/>: vatSys' velocity vector maths.</summary>
         internal static double PredictionNm(double groundSpeedKt, double minutes)
         {
-            if (groundSpeedKt <= 0 || minutes <= 0) return 0;
+            if (double.IsNaN(groundSpeedKt) || double.IsInfinity(groundSpeedKt)
+                || groundSpeedKt <= 0 || minutes <= 0) return 0;
             return groundSpeedKt / 60.0 * minutes;
         }
 
