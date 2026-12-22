@@ -1,4 +1,4 @@
-﻿# Airport Surveillance Radar (ASR)
+# Airport Surveillance Radar (ASR)
 
 A lightweight vatSys plug-in for tower controllers. It serves a purpose similar to the APP Window in
 EuroScope's Ground Radar Plugin, with more features.
@@ -15,7 +15,7 @@ APP Window in EuroScope's Ground Radar Plugin. It reads the runway thresholds fr
 their marks and distances, a reminder line, range rings, radial bearing lines, compass letters, and the
 traffic around the field with three-row labels,
 history dots and a velocity vector. It draws only what vatSys hands it: there is no coasting extrapolation,
-no simulation and no second source of airport data. This is v1.8.2.
+no simulation and no second source of airport data. This is v1.8.3.
 
 ## Features
 
@@ -30,7 +30,7 @@ no simulation and no second source of airport data. This is v1.8.2.
 - Seventeen chart colours, each overridable from the right-click menu and saved with the settings in
   `settings.json`.
 - Optional follow of Radar Switcher's SMR airport and rotation.
-- A self test with 664 checks, including pixel-level checks on real renders.
+- A self test with 668 checks, including pixel-level checks on real renders.
 
 ## Requirements
 
@@ -59,7 +59,10 @@ Copy `dist\AirportSurveillanceRadar.dll` (and its `.pdb`) into
 | File | What it is |
 | --- | --- |
 | `AirportSurveillanceRadar.dll` | the plug-in (x86, .NET Framework 4.0) |
-| `settings.json` | saved settings and colours (written by `Save settings`) |
+
+The profile lives in `%LOCALAPPDATA%\Sawbe.com\AirportSurvilianceRadarProfile\settings.json` (settings and
+colours); the folder is created automatically. The old `settings.json` next to the DLL is copied there once
+on the first start after the change.
 
 > **Note** — the folder name has to be `AirportSurveillanceRadar`.
 
@@ -105,7 +108,7 @@ Rotate (deg)            [ 0 ]    -20 turns the chart left by 20° and is shown a
 Rotate follow RS SMR           the rotation follows Radar Switcher (ticked when the API is there)
 Parallel to Screen         ▸   North Up / North Left / North Right
 ──────────────────────────────
-Traffic / Ground / Compass
+Air / Ground / Compass
 Altitude filter            ▸   Above ft (blank = off) / Below ft (blank = off)
 ──────────────────────────────
 Always on top / Start with vatSys / Enable mouse drag
@@ -125,8 +128,9 @@ the same picture read from the other end.
 the vatSys range/pan keys zoom and move the chart; vatSys' **Display Default** key puts the airport back in
 the centre (the bindings are read from vatSys, not copied). A **right click on an aircraft symbol** starts
 vatSys' label move: the label stays where it is, while a preview line, rectangle and an X at the anchor show
-the new position. Moving chooses one of 16 directions and one of three leader lengths; a second right click
-commits. With mouse drag on, the chart's own wheel zoom and left-button pan/label drag are active instead.
+the new position (the rectangle is snapped to whole pixels). Moving chooses one of 16 directions and one of
+three leader lengths; a second right click commits, a middle click cancels and leaves the label where it was.
+With mouse drag on, the chart's own wheel zoom and left-button pan/label drag are active instead.
 
 ### Mouse and keyboard
 
@@ -143,11 +147,10 @@ commits. With mouse drag on, the chart's own wheel zoom and left-button pan/labe
 vatSys' **Windows** menu lists the window as **`ARPT SURV Radar`**; the window's own title bar stays
 **`ASR`**, with the ICAO appended once an airport is chosen, as in **`ASR:ZSPD`**.
 
-The window opens at **360×220**, with a **200×80** minimum (anything smaller would be just the title bar),
-and can be dragged as large as you like. The **window size is not a setting and is never saved**: every start
-begins at 360×220, and a size you drag out lasts for the session only — everything else is still governed by
-`Save settings`. Resizing never changes the scale, only how much of the chart is visible — zoom with the
-wheel to see more.
+The window opens at its **saved position and size**; a first start uses **360×220**, with a **200×80** minimum
+(anything smaller would be just the title bar). The position and size are written to `settings.json` when the
+user closes vatSys and applied the next time the window opens; everything else is governed by `Save settings`.
+Resizing never changes the scale, only how much of the chart is visible — zoom with the wheel to see more.
 
 ### What is drawn
 
@@ -190,9 +193,12 @@ history dots and a one-minute velocity vector.*
   just that aircraft between feet and metres; a middle click on its speed cell flips it between knots and km/h.
   The window setting is left alone.
 - **Label rows**: `callsign` + `runway`; `type` + `wake` + `distance`; `altitude (+climb/descent arrow)` +
-  `speed`, plus an always-reserved REMARK row at the foot. Distance is in kilometres, with one decimal below
+  `speed`, plus a REMARK row at the foot. The REMARK row can be switched off with the other label fields; while
+  on it is always reserved (even when empty) for the editor click. Distance is in kilometres, with one decimal below
   10 km and whole kilometres above. When the flight plan names a landing runway, the distance is measured to its
   threshold; otherwise it is measured to the runway centre.
+- **Climb/descent arrow**: follows vatSys' vertical indicator — above 300 fpm shows ∧, below -300 fpm shows ∨,
+  with no altitude or on-ground test; vatSys' -9999 sentinel and coasting targets show no arrow.
 - **The runway cell follows the kind of flight**: a departure shows the runway it is leaving from, an arrival
   the runway it will land on, a local flight the departure runway while it is still on the ground before
   take-off and the landing runway once it has been airborne (including after landing), and anything unrelated
@@ -201,8 +207,8 @@ history dots and a one-minute velocity vector.*
   (a 3 px margin around the glyphs); an empty remark row, the gaps between fields and any other blank part of
   the label may be crossed.
 - **REMARK is only editable inside this controller's jurisdiction**: while the flight is this controller's
-  (including an outgoing handoff not yet accepted), clicking the bottom remark row opens the editor; once
-  another controller has taken it over, the row is still shown but does nothing.
+  (including an outgoing handoff not yet accepted) and the Remark field is on, clicking the bottom remark row
+  opens the editor; once another controller has taken it over, the row is still shown but does nothing.
 
 ### Handoffs and jurisdiction
 
@@ -284,12 +290,14 @@ With [Radar Switcher](https://github.com/) 1.6.7+ installed (it is optional: wit
 
 - Every change — colours included — lasts for the session only; nothing is written while you work.
 - **`Save settings`** at the bottom of the menu writes `settings.json` in one go, into two sections:
-  `settings` (every menu setting except the airport) and `colours` (the colours that were overridden).
+  `settings` (every menu setting except the airport) and `colours` (the colours that were overridden). The
+  file is in `%LOCALAPPDATA%\Sawbe.com\AirportSurvilianceRadarProfile\`.
 - On the next start the built-in defaults are applied first, then whatever `settings.json` holds. Without a
   `Save settings`, the defaults are always what you get.
 - **The airport is never saved** — you pick one each time.
 - Old files are read once: `setting.json` (colours) and `AirportSurveillanceRadar.config` /
-  `AerodromeRadar.config` / `AirportRunways.config` (settings) from earlier builds.
+  `AerodromeRadar.config` / `AirportRunways.config` (settings) from earlier builds. A `settings.json` still
+  next to the DLL is migrated to the profile folder.
 
 ### Defaults
 
@@ -302,9 +310,9 @@ With [Radar Switcher](https://github.com/) 1.6.7+ installed (it is optional: wit
 | Range rings | **off**; spacing **10 km**, **20** of them, **1 spoke**, first spoke at 135° |
 | Radial lines | **off** (0) |
 | Leader line / history | 1.0 min / **5** dots |
-| Labels | per kind (Departure / Arrival / Local / Other), seven cells each, **all on by default** |
+| Labels | per kind (Departure / Arrival / Local / Other), eight cells each, **all on by default** |
 | Units | **km / m / km/h** by default; distance, altitude and speed switch independently |
-| Traffic / ground / compass | traffic **on**, ground **off**, compass **off** |
+| Air / ground / compass | air **on**, ground **off**, compass **off** |
 | Always on top / Start with vatSys | **off** / **off** |
 | Airport / Rotate follow RS SMR | **on** / **on** when the API is there |
 | Altitude filters | off (both boxes empty) |
@@ -337,7 +345,8 @@ Bearing lines radiate from the middle of the runway system; they need the range 
 - Flight plans are looked up **by callsign** from a store fed by `OnFDRUpdate`, with
   `RadarTrack.CoupledFDR` filling in when the track is coupled; a lookup miss also sweeps `FDP2.FDRs` at most
   once every 5 seconds. "No plan" therefore means neither source had the flight.
-- The window's position and size are vatSys's business; the plug-in does not save them.
+- The window remembers its position and size across vatSys restarts (`windowx` / `windowy` / `windoww` /
+  `windowh` in `settings.json`); the normal bounds are saved when vatSys itself closes.
 
 ## Repository layout
 
@@ -352,7 +361,7 @@ src\                          the plug-in sources (C# 5, .NET Framework 4.0 / x8
     Color.cs                      the colour table and settings.json
     ValuePrompt.cs                number parsing and formatting for the menu boxes
     Properties\AssemblyInfo.cs    version and InternalsVisibleTo
-selftest\                     the self test (664 checks, no running vatSys)
+selftest\                     the self test (668 checks, no running vatSys)
     AirportSurveillanceRadarSelfTest.cs
     run-selftest.ps1              builds and runs it; writes no images unless -Previews
     preview\preview-readme.png    the picture above, a real window screenshot
@@ -384,7 +393,7 @@ installed `vatSys.exe`, and writes `AirportSurveillanceRadar.dll` and its `.pdb`
 image; stale README copies and any image in `dist\` are removed, and the Internet zone mark (MOTW) is cleared
 from everything it writes.
 
-The assembly version is `1.8.2.0` (`src/Properties/AssemblyInfo.cs`); v1.8.2 is dated 2026-12-18.
+The assembly version is `1.8.3.0` (`src/Properties/AssemblyInfo.cs`); v1.8.3 is dated 2026-12-22.
 
 ### Self test
 
@@ -394,7 +403,7 @@ powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # 
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Previews # also write the PNGs
 ```
 
-**664 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring,
+**668 checks**: the coordinate/bearing/projection geometry and north-up screen mapping, runway centring,
 extensions and marks, the reminder line, rings and spokes, label layout, the per-kind
 label fields (Departure / Arrival / Local / Other, all cells on by default), the three independent unit
 switches (nm/km, ft/m, kt/km/h), the per-runway extension switches, the chart cleared on a vatSys disconnect, traffic colouring, the four
@@ -428,8 +437,8 @@ runs it in a scratch folder whose vatSys files are hard links to the installatio
   of the plug-in otherwise.
 - **The airport list is empty, or the chart says `AIRPORT NOT CHOSEN`** — no `Airspace.xml` was found next to
   the profile or in vatSys' dataset path. The file is read on the first window.
-- **Settings are not restored** — only `Save settings` writes `settings.json`; the airport and the window
-  size are never saved.
+- **Settings are not restored** — only `Save settings` writes menu settings, and the closing of vatSys writes
+  the window bounds; the airport is never saved.
 - **The Radar Switcher entries are greyed out** — Radar Switcher is not installed, or it reports no active
   window name.
 - **The self test tests an old build** — run it with `-Rebuild`.

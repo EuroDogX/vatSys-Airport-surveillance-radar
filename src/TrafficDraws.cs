@@ -76,15 +76,21 @@ namespace Asr
 
             PointF anchor = LabelAnchor(box.Symbol, previewDirection, previewLength);
             bool leftSide = previewDirection > 4 && previewDirection < 12;
-            float left = leftSide ? anchor.X - box.Box.Width : anchor.X;
-            float top = anchor.Y - box.FirstRowHeight;
+            // Snap the preview rectangle to whole pixels so its 1 px border is crisp, as in vatSys.
+            float left = (float)Math.Round(leftSide ? anchor.X - box.Box.Width : anchor.X);
+            float top = (float)Math.Round(anchor.Y - box.FirstRowHeight);
+            float boxWidth = (float)Math.Round(box.Box.Width);
+            float boxHeight = (float)Math.Round(box.Box.Height);
 
+            SmoothingMode smoothing = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.None;
             using (var pen = new Pen(Color.FromArgb(235, Color.White), 1f))
             {
                 // The preview leader starts on the beacon circle, exactly like a normal leader.
                 g.DrawLine(pen, CircleEdge(box.Symbol, anchor, SymbolRadius), anchor);
-                g.DrawRectangle(pen, left, top, box.Box.Width, box.Box.Height);
+                g.DrawRectangle(pen, left, top, boxWidth, boxHeight);
             }
+            g.SmoothingMode = smoothing;
         }
 
         /// <summary>Where a line from a circle's centre towards a point leaves the circle.</summary>
@@ -323,6 +329,7 @@ namespace Asr
             Color colour, bool draw)
         {
             TrafficKind kind = KindOf(target);
+            bool showRemark = ShowLabelField(kind, LabelField.Remark);
 
             double? distanceKm = ShowLabelField(kind, LabelField.Distance)
                 ? TargetDistanceKm(target)
@@ -348,16 +355,17 @@ namespace Asr
                 {
                     // The climb / descent mark rides in the altitude cell, right after the level.
                     ShowLabelField(kind, LabelField.Altitude)
-                        ? LevelTextWithTrend(target.AltitudeFt, target.OnGround, target.VerticalSpeedFpm, !altitudeInFeet)
+                        ? LevelTextWithTrend(target.AltitudeFt, target.OnGround, target.VerticalSpeedFpm,
+                            !altitudeInFeet, target.Coasting)
                         : null,
                     ShowLabelField(kind, LabelField.Speed) ? target.SpeedTextFor(!speedInKnots) : null
                 },
                 new string[]
                 {
-                    // The operator data, at the foot of the label, the way the ASD puts it there. The row
-                    // is always reserved — an empty one draws nothing — so it can be clicked to type the
-                    // first remark.
-                    target.Remark
+                    // The operator data, at the foot of the label, the way the ASD puts it there. When
+                    // Remark is switched on the row is always reserved — an empty one draws nothing —
+                    // so it can be clicked to type the first remark; switched off, the row is gone.
+                    showRemark ? target.Remark : null
                 }
             };
 
@@ -390,8 +398,9 @@ namespace Asr
                 }
 
                 // The remark row keeps its height even when it is empty: that strip is what is clicked to
-                // type the first remark, and it has to sit inside the label box to be hit.
-                if (!rowUsed && row != cells.Length - 1) continue;
+                // type the first remark, and it has to sit inside the label box to be hit — but only
+                // while the Remark field itself is switched on.
+                if (!rowUsed && (row != cells.Length - 1 || !showRemark)) continue;
 
                 if (!rowUsed)
                 {
@@ -480,7 +489,7 @@ namespace Asr
                     int used = CountCells(cells[row]);
 
                     // The remark row stays even when it is empty: it is the strip that is clicked to add one.
-                    if (used == 0 && row != cells.Length - 1) continue;
+                    if (used == 0 && (row != cells.Length - 1 || !showRemark)) continue;
 
                     if (used == 0)
                     {
@@ -524,7 +533,7 @@ namespace Asr
                     }
 
                     // The remark row is the one a click opens the editor from, so remember where it is.
-                    if (row == cells.Length - 1)
+                    if (row == cells.Length - 1 && showRemark)
                         placement.RemarkRow = new RectangleF(box.X, y, Math.Max(1f, rowWidth[row]), rowHeight);
 
                     y += rowHeight;
@@ -562,17 +571,23 @@ namespace Asr
         }
 
         /// <summary>Vertical speed, in feet per minute, before the climb or descent mark is shown.</summary>
-        internal const int TrendThresholdFpm = 100;
+        internal const int TrendThresholdFpm = 300;
 
         /// <summary>The mark put right of the altitude: ∧ climbing, ∨ descending.</summary>
         internal const string ClimbMark = "\u2227";
         internal const string DescendMark = "\u2228";
 
-        /// <summary>1 while climbing, -1 while descending, 0 when level or too shallow to tell.</summary>
+        /// <summary>
+        /// 1 while climbing, -1 while descending, 0 when level. Same thresholds as vatSys' vertical
+        /// indicator (above 300 fpm / below -300 fpm); -9999 is vatSys' "no vertical speed" sentinel.
+        /// </summary>
         internal static int VerticalTrend(double verticalSpeedFpm)
         {
-            if (verticalSpeedFpm >= TrendThresholdFpm) return 1;
-            if (verticalSpeedFpm <= -TrendThresholdFpm) return -1;
+            if (double.IsNaN(verticalSpeedFpm) || double.IsInfinity(verticalSpeedFpm)
+                || verticalSpeedFpm == -9999.0) return 0;
+
+            if (verticalSpeedFpm > TrendThresholdFpm) return 1;
+            if (verticalSpeedFpm < -TrendThresholdFpm) return -1;
             return 0;
         }
 
@@ -587,8 +602,17 @@ namespace Asr
 
         internal static string LevelTextWithTrend(int altitudeFt, bool onGround, double verticalSpeedFpm, bool metric)
         {
+            return LevelTextWithTrend(altitudeFt, onGround, verticalSpeedFpm, metric, false);
+        }
+
+        internal static string LevelTextWithTrend(int altitudeFt, bool onGround, double verticalSpeedFpm,
+            bool metric, bool coasting)
+        {
             string level = TrafficStore.LevelText(altitudeFt, onGround, metric);
-            if (onGround) return level;
+
+            // Like vatSys' LABEL_ITEM_VERTICALINDICATOR: the mark depends only on VerticalSpeed and
+            // Coasting, never on altitude or whether the target is on the ground.
+            if (coasting) return level;
 
             int trend = VerticalTrend(verticalSpeedFpm);
             if (trend > 0) return level + ClimbMark;
@@ -724,6 +748,7 @@ namespace Asr
             }
 
             PointF anchor = LabelAnchor(symbol, direction, length);
+            anchor = new PointF((float)Math.Round(anchor.X), (float)Math.Round(anchor.Y));
             westSide = direction > 4 && direction < 12;
             float boxX = westSide ? anchor.X - width : anchor.X;
             float boxY = anchor.Y - firstRowHeight;

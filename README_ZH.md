@@ -1,4 +1,4 @@
-﻿# Airport Surveillance Radar (ASR)
+# Airport Surveillance Radar (ASR)
 
 vatSys 插件：针对塔台管制员设计的一款轻量化插件，效果类似 EuroScope Ground Radar Plugin 中的 APP Window，但相较其提供了更多功能。
 
@@ -12,7 +12,7 @@ Airport Surveillance Radar（ASR）是面向塔台管制员的轻量级 vatSys �
 Radar Plugin 的 APP Window。它从当前 profile 的 `Airspace.xml` 读取跑道头坐标，以跑道群中心为视图中心，
 绘制跑道、带刻度和距离的中线延长线、Reminder line、距离环、径向航向线、罗盘方位，以及机场周围的机组——
 三行标牌、历史轨迹点和速度预测线。
-它只画 vatSys 交给它的内容：不做断线外推、不做模拟，也不使用第二份机场数据。当前版本 v1.8.2。
+它只画 vatSys 交给它的内容：不做断线外推、不做模拟，也不使用第二份机场数据。当前版本 v1.8.3。
 
 ## 功能特性
 
@@ -22,7 +22,7 @@ Radar Plugin 的 APP Window。它从当前 profile 的 `Airspace.xml` 读取跑�
 - 移交与管辖的绘制：机组色实心点、`transnotify` 点、65% 不透明、13 秒闪烁和满 1 分钟自动恢复。
 - 17 项图表颜色，均可在右键菜单里改，并随设置一起存进 `settings.json`。
 - 可选跟随 Radar Switcher 的 SMR 机场与旋转角。
-- 664 项自测检查，含真实渲染的像素级检查。
+- 668 项自测检查，含真实渲染的像素级检查。
 
 ## 环境要求
 
@@ -49,7 +49,9 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 | 文件 | 说明 |
 | --- | --- |
 | `AirportSurveillanceRadar.dll` | 插件本体（x86，.NET Framework 4.0） |
-| `settings.json` | 保存的设置和颜色（`Save settings` 写入） |
+
+插件 profile 位于 `%LOCALAPPDATA%\Sawbe.com\AirportSurvilianceRadarProfile\settings.json`（设置和颜色），
+目录会自动创建；升级后第一次启动会把仍在 DLL 旁边的旧 `settings.json` 复制到该目录一次。
 
 > **注意** —— 文件夹名用 `AirportSurveillanceRadar`。
 
@@ -94,13 +96,13 @@ Rotate (deg)            [ 0 ]    输入 -20 = 向左转 20°，归一化后显�
 Rotate follow RS SMR           旋转跟随 Radar Switcher 的旋转角（有 API 时默认勾选）
 Parallel to Screen         ▸   North Up / North Left / North Right
 ──────────────────────────────
-Traffic / Ground / Compass
+Air / Ground / Compass
 Altitude filter            ▸   Above ft (blank = off) / Below ft (blank = off)
 ──────────────────────────────
 Always on top / Start with vatSys / Enable mouse drag
 ──────────────────────────────
 Save settings
-Reset to profile                颜色与其余设置都按插件目录下的 settings.json 重读一次（不写盘）
+Reset to profile                颜色与其余设置都按 profile 目录下的 settings.json 重读一次（不写盘）
 ```
 
 菜单在窗口任意位置都能打开，不只是图表上。菜单背景用 profile 的 `Window Backgrounds` 颜色
@@ -111,7 +113,8 @@ North Right；没有 North Down，因为跑道头朝下和朝上是同一张图�
 **Enable mouse drag** 默认关闭。关闭时鼠标沿用 vatSys 的习惯：中键拖动平移，vatSys 自己的
 RangeInc/RanceDec 缩放键和四个 Pan 键移动图表，**Display Default** 键把机场放回中心（键位直接从 vatSys
 读取，不复制一份）。**右键点飞机符号**即进入 vatSys 的标牌移动：标牌本身不动，屏幕上用预览线、矩形框和
-锚点处的 X 表示新位置；移动鼠标在 16 个方向和 3 档引线长度中选择，再次右键提交。打开 mouse drag 后才是
+锚点处的 X 表示新位置（预览方框按整像素对齐）；移动鼠标在 16 个方向和 3 档引线长度中选择，再次右键提交，
+中键取消并保持原位置。打开 mouse drag 后才是
 图表自己的滚轮缩放、左键平移/拖标牌。
 
 ### 鼠标与键盘
@@ -129,8 +132,8 @@ RangeInc/RanceDec 缩放键和四个 Pan 键移动图表，**Display Default** �
 vatSys 的 **Windows 菜单**里窗口叫 **`ARPT SURV Radar`**；窗口自己的标题栏仍是 **`ASR`**，选好机场后
 追加 ICAO，例如 **`ASR:ZSPD`**。
 
-窗口打开时 **360×220**，最小 **200×80**（再小就只剩标题栏了），可以随意拖大。**窗口尺寸不进设置、
-不保存**：每次启动都是 360×220，你拖出来的大小只在本次会话有效；其它设置仍由 `Save settings` 决定。
+窗口打开时使用**上次保存的位置和大小**；第一次启动为 **360×220**，最小 **200×80**（再小就只剩标题栏了）。
+位置和大小在用户关闭 vatSys 时写入 `settings.json`，下次打开窗口自动应用；其它设置仍由 `Save settings` 决定。
 改变窗口大小时**比例尺不变**，只是可见范围变大；要看更多范围也可以直接滚轮缩放。
 
 ### 画的是什么
@@ -167,14 +170,17 @@ vatSys 的 **Windows 菜单**里窗口叫 **`ARPT SURV Radar`**；窗口自己�
   2. `机型` + `尾流` + `距离`
   3. `高度(+升降箭头)` + `速度`
 
-  最下面还有一行 REMARK，即使为空也保留位置。距离以公里计，10 km 以下保留一位小数，10 km 及以上取整。
+  最下面还有一行 REMARK；可以用 Label Fields 和其他字段一样关掉，打开时即使为空也保留位置以便点击编辑。
+  距离以公里计，10 km 以下保留一位小数，10 km 及以上取整。
   飞行计划有着陆跑道时，距离量到该跑道头；没有时量到跑道群中心。
+- **升降箭头**：沿用 vatSys 的垂直指示逻辑——上升率 > 300 fpm 显示 ∧，< -300 fpm 显示 ∨，不再判断高度或
+  是否离地；vatSys 的 -9999 哨兵值和 coasting 目标不显示箭头。
 - **跑道格按机组类型取内容**：离场机组显示**起飞跑道**，进场机组显示**着陆跑道**，本场机组在起飞前
   显示起飞跑道、曾经升空后（包括再次落地）显示着陆跑道，与本场无关的机组显示着陆跑道。
 - **标牌引线**：从标牌正中连向飞机。只有遇到**实际文字**时才在文字外围让开 3 px；空白的 REMARK 行、
   字段之间的空隙以及标牌内的其它空白区域都可以穿过。
-- **REMARK 只在管辖范围内可编辑**：飞机由本席位管辖（含正在移交出去、尚未被对方接收）时，点标牌最下方
-  的 REMARK 行可编辑；已经被别的管制员接手时，这一行仍然显示，但点击没有反应。
+- **REMARK 只在管辖范围内可编辑**：飞机由本席位管辖（含正在移交出去、尚未被对方接收）且 Remark 字段开启时，
+  点标牌最下方的 REMARK 行可编辑；已经被别的管制员接手时，这一行仍然显示，但点击没有反应。
 
 ### 移交与管辖
 
@@ -247,11 +253,13 @@ vatSys 的 **Windows 菜单**里窗口叫 **`ARPT SURV Radar`**；窗口自己�
 
 - **改任何东西（含颜色）只影响当前这次运行**，磁盘不动。
 - 点菜单最下面的 **`Save settings`** 才会写盘：一次写入 `settings.json` 的两个小节 —— `settings`
-  （机场之外的**全部**菜单设置）和 `colours`（被改过的颜色）。
+  （机场之外的**全部**菜单设置）和 `colours`（被改过的颜色）。文件位于
+  `%LOCALAPPDATA%\Sawbe.com\AirportSurvilianceRadarProfile\`。
 - **下次启动**：先套用内置默认值，再叠加 `settings.json` 里的值。没点过 `Save settings` 就永远是默认值。
 - **机场不保存**：每次启动都要自己选一个。
 - 兼容旧文件：第一次启动时会读一次旧的 `setting.json`（颜色）和 `AirportSurveillanceRadar.config` /
-  `AerodromeRadar.config` / `AirportRunways.config`（设置），下次保存就统一进 `settings.json`。
+  `AerodromeRadar.config` / `AirportRunways.config`（设置）；仍在 DLL 旁边的旧 `settings.json` 会迁移到
+  profile 目录。
 
 ### 默认值
 
@@ -264,9 +272,9 @@ vatSys 的 **Windows 菜单**里窗口叫 **`ARPT SURV Radar`**；窗口自己�
 | 距离环 | **关**；间距 **10 km**、**20** 个、**1 根辐条**、起始角 135° |
 | 径向线 | **关**（0 条） |
 | 引线 / 历史轨迹 | 1.0 min / **5** 点 |
-| 标牌 | 按机组类型（Departure / Arrival / Local / Other）各七格，**默认全部显示** |
+| 标牌 | 按机组类型（Departure / Arrival / Local / Other）各八格，**默认全部显示** |
 | 单位 | 默认 **km / m / km/h**；距离、高度、速度各自独立切换 |
-| 流量 / 地面 / 罗盘 | 流量**开**、地面**关**、罗盘**关** |
+| 空中 / 地面 / 罗盘 | 空中**开**、地面**关**、罗盘**关** |
 | Always on top / Start with vatSys | **关** / **关** |
 | Airport / Rotate follow RS SMR | **开** / 有 API 时**开** |
 | 高度过滤 | 关（Above/Below 留空） |
@@ -294,7 +302,8 @@ vatSys 的 **Windows 菜单**里窗口叫 **`ARPT SURV Radar`**；窗口自己�
 - 机场数据来自当前 profile 的 `Airspace.xml`，没有跑道坐标的机场画不出来。
 - 飞行计划按**呼号**从 `OnFDRUpdate` 喂入的计划表里查；航迹有 `RadarTrack.CoupledFDR` 时用它补全。
   查不到时还会去扫 `FDP2.FDRs`，但最多每 5 秒一次。两个来源都没有，才算“无计划”。
-- 窗口位置/大小由 vatSys 的窗口管理决定，插件本身不保存。
+- 窗口位置和大小会跨 vatSys 重启保存（`settings.json` 中的 `windowx` / `windowy` / `windoww` / `windowh`）；
+  在 vatSys 自身关闭时保存正常状态下的窗口边界。
 
 ## 仓库结构
 
@@ -309,7 +318,7 @@ src\                          插件源码（C# 5，.NET Framework 4.0 / x86）
     Color.cs                      颜色表与 settings.json 读写
     ValuePrompt.cs                数值输入解析/格式化
     Properties\AssemblyInfo.cs    版本与 InternalsVisibleTo
-selftest\                     自测程序（664 项检查，无需运行中的 vatSys）
+selftest\                     自测程序（668 项检查，无需运行中的 vatSys）
     AirportSurveillanceRadarSelfTest.cs
     run-selftest.ps1              编译并运行；默认不输出图片，-Previews 才写图
     preview\preview-readme.png    上面那张预览图（真实窗口截图）
@@ -340,7 +349,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 输出 `AirportSurveillanceRadar.dll` 和 `.pdb`。构建不产生也不复制任何图片；`dist\` 里旧的 README 副本
 和任何图片都会被清掉，写出的文件还会解除“下载文件”标记（MOTW）。
 
-程序集版本是 `1.8.2.0`（`src/Properties/AssemblyInfo.cs`）；v1.8.2 的日期是 2026-12-18。
+程序集版本是 `1.8.3.0`（`src/Properties/AssemblyInfo.cs`）；v1.8.3 的日期是 2026-12-22。
 
 ### 自测
 
@@ -350,7 +359,7 @@ powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Rebuild # 
 powershell -ExecutionPolicy Bypass -File .\selftest\run-selftest.ps1 -Previews # 顺便写出 PNG
 ```
 
-**664 项检查**，覆盖：坐标/方位/投影与北朝上的几何、跑道中心点、延长线与刻度、Reminder line、距离环与
+**668 项检查**，覆盖：坐标/方位/投影与北朝上的几何、跑道中心点、延长线与刻度、Reminder line、距离环与
 辐条、标牌排布、按机组类型（Departure/Arrival/Local/Other）的标牌字段开关（默认全开）、三个量度各自独立的单位切换（nm/km、ft/m、kt/km/h）、每个跑道端独立的延长线开关（默认全开、不写盘）、vatSys 断线后立刻清空窗口、颜色分色、移交与管辖的四种状态（实心点、transnotify、
 闪烁、65% 不透明、1 分钟自动恢复与中键恢复）、实际控制还要求 FDR 处于 CONT、计划更新驱动的即时重算、圆环始终机组色、只有标牌和中心点
 闪、轨迹点/预测线不变色不闪烁但接收后立刻同步变暗、管辖中的预测线在圆内裁掉只留圆点、重合轨迹点隐藏、中心点跟随
@@ -374,7 +383,7 @@ Contact Me、菜单结构与勾选状态、vatSys **Windows** 菜单里的名称
 - **旧插件和新插件同时加载** —— 删掉 `Plugins\AirportRunways\`，否则 vatSys 会把两份插件都加载。
 - **机场列表是空的，或图上显示 `AIRPORT NOT CHOSEN`** —— 在 profile 旁边和 vatSys 的数据集路径里都
   没找到 `Airspace.xml`。这个文件在第一次打开窗口时读取。
-- **设置没有恢复** —— 只有 `Save settings` 会写 `settings.json`；机场和窗口尺寸从不保存。
+- **设置没有恢复** —— 只有 `Save settings` 会写菜单设置，关闭 vatSys 时会写窗口位置/大小；机场从不保存。
 - **Radar Switcher 两项是灰的** —— 没装 Radar Switcher，或它当前没有窗口名。
 - **自测测的是旧构建** —— 加 `-Rebuild` 再跑。
 

@@ -43,6 +43,7 @@ namespace Asr
         public double VerticalSpeedFpm;
         public int AltitudeFt;
         public bool OnGround;
+        public bool Coasting;
 
         /// <summary>Per-aircraft unit override: true = feet, false = metres; null = the window setting.</summary>
         public bool? AltitudeFeetOverride;
@@ -199,6 +200,7 @@ namespace Asr
                 target.VerticalSpeedFpm = track.VerticalSpeed;
                 target.AltitudeFt = track.CorrectedAltitude;
                 target.OnGround = track.OnGround;
+            target.Coasting = track.Coasting;
                 target.UpdatedUtc = DateTime.UtcNow;
 
                 string callsign = null;

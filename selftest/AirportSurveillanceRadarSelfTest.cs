@@ -708,7 +708,7 @@ class AirportSurveillanceRadarSelfTest
         Console.WriteLine("-- saved settings (Save settings in the menu)");
 
         // Changes last for the session; only "Save settings" writes them out.
-        string path = Path.Combine(Plugin.PluginDirectory(), "settings.json");
+        string path = Path.Combine(Plugin.ProfileDirectory(), "settings.json");
         bool existed = File.Exists(path);
         DateTime written = existed ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
         string before = existed ? File.ReadAllText(path) : null;
@@ -759,7 +759,7 @@ class AirportSurveillanceRadarSelfTest
 
         Check("Save settings 写出了 settings.json",
             Plugin.SaveSettings(values) && File.Exists(path),
-            SettingFile.PathFor(Plugin.PluginDirectory()));
+            SettingFile.PathFor(Plugin.ProfileDirectory()));
 
         using (var reopened = new RunwayWindow())
         {
@@ -2040,8 +2040,8 @@ class AirportSurveillanceRadarSelfTest
                 diagram.SetLabelField(RunwayDiagram.TrafficKind.Arrival, RunwayDiagram.LabelField.Distance, true);
 
                 Check("每类的字段掩码能存能取",
-                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "1111111"
-                    && diagram.KindFieldMask(RunwayDiagram.TrafficKind.Other) == "1111111",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "11111111"
+                    && diagram.KindFieldMask(RunwayDiagram.TrafficKind.Other) == "11111111",
                     diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) + "/"
                         + diagram.KindFieldMask(RunwayDiagram.TrafficKind.Other));
                 // --- the history dots are painted at full strength: they do not fade with age
@@ -2280,10 +2280,10 @@ class AirportSurveillanceRadarSelfTest
                 };
 
                 Check("every cell is on by default",
-                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "1111111",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "11111111",
                     diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure));
-                Check("the distance row is one of the fields",
-                    RunwayDiagram.AllLabelFields().Length == 7, RunwayDiagram.AllLabelFields().Length + " field(s)");
+                Check("the distance and remark rows are fields",
+                    RunwayDiagram.AllLabelFields().Length == 8, RunwayDiagram.AllLabelFields().Length + " field(s)");
 
                 // The distance rides in the wake row now: the label keeps its three rows, and with a
                 // short callsign that row is the widest one, so dropping the distance narrows the label.
@@ -2325,14 +2325,23 @@ class AirportSurveillanceRadarSelfTest
                     (withoutType == null ? "-" : withoutType.Box.Height.ToString("0")) + " vs "
                         + (fullLabel == null ? "-" : fullLabel.Box.Height.ToString("0")) + " px");
                 Check("the fields are remembered as a mask",
-                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "1100111",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "11001111",
                     diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure));
 
                 setFieldEverywhere(RunwayDiagram.LabelField.Type, true);
                 setFieldEverywhere(RunwayDiagram.LabelField.Wake, true);
                 Check("turning them back on restores the mask",
-                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "1111111",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "11111111",
                     diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure));
+
+                setFieldEverywhere(RunwayDiagram.LabelField.Remark, false);
+                RenderTo(diagram, new Size(900, 620), null);
+                RunwayDiagram.LabelBox noRemark = FindLabel(diagram.LastLabels, "CCA1501");
+                Check("关闭 Remark 字段后整行消失",
+                    noRemark != null && fullLabel != null && noRemark.RemarkRow.IsEmpty
+                    && noRemark.Box.Height < fullLabel.Box.Height - 4,
+                    noRemark == null ? "no label" : noRemark.Box.Height.ToString("0"));
+                setFieldEverywhere(RunwayDiagram.LabelField.Remark, true);
 
                 // --- the range is remembered, so the wheel always moves
                 diagram.SetAirport(zspd);
@@ -2412,9 +2421,17 @@ class AirportSurveillanceRadarSelfTest
                     RunwayDiagram.VerticalTrend(RunwayDiagram.TrendThresholdFpm - 1).ToString(CultureInfo.InvariantCulture));
                 Check("a shallow descent is not a descent",
                     RunwayDiagram.VerticalTrend(-RunwayDiagram.TrendThresholdFpm + 1) == 0, null);
-                Check("the threshold itself counts",
-                    RunwayDiagram.VerticalTrend(RunwayDiagram.TrendThresholdFpm) == 1
-                    && RunwayDiagram.VerticalTrend(-RunwayDiagram.TrendThresholdFpm) == -1, null);
+                Check("vatSys' threshold itself is still level (strict > 300)",
+                    RunwayDiagram.VerticalTrend(RunwayDiagram.TrendThresholdFpm) == 0
+                    && RunwayDiagram.VerticalTrend(-RunwayDiagram.TrendThresholdFpm) == 0, null);
+                Check("one above the threshold climbs/descends",
+                    RunwayDiagram.VerticalTrend(RunwayDiagram.TrendThresholdFpm + 1) == 1
+                    && RunwayDiagram.VerticalTrend(-RunwayDiagram.TrendThresholdFpm - 1) == -1, null);
+                Check("vatSys' -9999 sentinel and NaN show no mark",
+                    RunwayDiagram.VerticalTrend(-9999) == 0 && RunwayDiagram.VerticalTrend(double.NaN) == 0, null);
+                Check("a coasting target shows no mark",
+                    RunwayDiagram.LevelTextWithTrend(5000, false, 1500, false, true) == "050",
+                    RunwayDiagram.LevelTextWithTrend(5000, false, 1500, false, true));
 
                 Check("climbing shows the up mark",
                     RunwayDiagram.LevelTextWithTrend(35000, false, 1800) == "350" + RunwayDiagram.ClimbMark,
@@ -2428,8 +2445,8 @@ class AirportSurveillanceRadarSelfTest
                 Check("the marks are the two asked for",
                     RunwayDiagram.ClimbMark == "\u2227" && RunwayDiagram.DescendMark == "\u2228",
                     RunwayDiagram.ClimbMark + RunwayDiagram.DescendMark);
-                Check("an aircraft on the ground shows GND and no mark",
-                    RunwayDiagram.LevelTextWithTrend(0, true, 400) == "GND",
+                Check("an aircraft on the ground still shows its climb mark",
+                    RunwayDiagram.LevelTextWithTrend(0, true, 400) == "GND" + RunwayDiagram.ClimbMark,
                     RunwayDiagram.LevelTextWithTrend(0, true, 400));
 
                 // Two aircraft, one climbing and one level, render with and without the mark.
@@ -4128,14 +4145,14 @@ class AirportSurveillanceRadarSelfTest
                     // only affects this session until that is used.
                     Check("只改颜色不写文件",
                         Value(SettingFile.Load(
-                            Path.Combine(Plugin.PluginDirectory(), "settings.json"), "colours"),
+                            Path.Combine(Plugin.ProfileDirectory(), "settings.json"), "colours"),
                             ChartColours.Runway) != "#112233", null);
 
                     type.GetMethod("SaveSettingsNow", Any).Invoke(window, null);
 
                     Check("按 Save settings 就把颜色一起写进 settings.json",
                         Value(SettingFile.Load(
-                            Path.Combine(Plugin.PluginDirectory(), "settings.json"), "colours"),
+                            Path.Combine(Plugin.ProfileDirectory(), "settings.json"), "colours"),
                             ChartColours.Runway) == "#112233", null);
 
                     // Emptying the box puts the element back to the profile's colour.
@@ -5070,9 +5087,9 @@ class AirportSurveillanceRadarSelfTest
                 diagram.HideBelowFt = 0;
                 TrafficStore.Clear();
 
-                var trafficToggle = MenuNamed(menu, "Traffic") as ToolStripMenuItem;
+                var trafficToggle = MenuNamed(menu, "Air") as ToolStripMenuItem;
                 var groundToggle = MenuNamed(menu, "Ground") as ToolStripMenuItem;
-                Check("Traffic On/Off follows the state",
+                Check("Air On/Off follows the state",
                     trafficToggle != null && trafficToggle.Checked == diagram.ShowTraffic,
                     trafficToggle == null ? "not a menu item" : trafficToggle.Checked.ToString());
                 Check("Ground On/Off follows the state",
@@ -5158,13 +5175,13 @@ class AirportSurveillanceRadarSelfTest
                     if (kindRoot == null || CountToggles(kindRoot) != RunwayDiagram.AllLabelFields().Length)
                         everyKindHasAllCells = false;
                 }
-                Check("每类下面都有七个字段开关", everyKindHasAllCells, null);
+                Check("每类下面都有八个字段开关", everyKindHasAllCells, null);
 
                 Check("每类的默认字段掩码：全部显示",
-                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "1111111"
-                    && diagram.KindFieldMask(RunwayDiagram.TrafficKind.Arrival) == "1111111"
-                    && diagram.KindFieldMask(RunwayDiagram.TrafficKind.Local) == "1111111"
-                    && diagram.KindFieldMask(RunwayDiagram.TrafficKind.Other) == "1111111",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "11111111"
+                    && diagram.KindFieldMask(RunwayDiagram.TrafficKind.Arrival) == "11111111"
+                    && diagram.KindFieldMask(RunwayDiagram.TrafficKind.Local) == "11111111"
+                    && diagram.KindFieldMask(RunwayDiagram.TrafficKind.Other) == "11111111",
                     diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) + "/"
                         + diagram.KindFieldMask(RunwayDiagram.TrafficKind.Arrival) + "/"
                         + diagram.KindFieldMask(RunwayDiagram.TrafficKind.Local) + "/"
@@ -5177,7 +5194,7 @@ class AirportSurveillanceRadarSelfTest
                 Check("the same cell stays on for another kind",
                     diagram.ShowLabelField(RunwayDiagram.TrafficKind.Arrival, RunwayDiagram.LabelField.Wake), null);
                 Check("the setting is written back",
-                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "1110111",
+                    diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure) == "11101111",
                     diagram.KindFieldMask(RunwayDiagram.TrafficKind.Departure));
 
                 type.GetMethod("ToggleLabelField", Any).Invoke(window,

@@ -9,8 +9,9 @@
 //     Main window -> Windows -> Airport Surveillance Radar
 //     (the child windows share the same list, and get no second entry)
 //
-// Settings: one settings.json next to the DLL, written by "Save settings" in the menu and read back on
-// the next start. The colours live in the same file, in their own section, written as soon as they change.
+// Settings: one settings.json in the profile folder (%LOCALAPPDATA%\Sawbe.com\AirportSurvilianceRadarProfile),
+// written by "Save settings" in the menu and read back on the next start. The colours live in the same file,
+// in their own section, written as soon as they change.
 // Until "Save settings" is used, the window starts from the defaults in ApplyDefaultSettings().
 
 using System;
@@ -354,6 +355,49 @@ namespace Asr
 
             return Environment.CurrentDirectory;
         }
+
+        /// <summary>
+        /// Where the plug-in's profile (settings.json) lives:
+        /// %LOCALAPPDATA%\Sawbe.com\AirportSurvilianceRadarProfile. The spellings are the ones the
+        /// profile has always used. The self test overrides it with ASR_PROFILE_DIR so a test run
+        /// never touches the user's real profile.
+        /// </summary>
+        internal static string ProfileDirectory()
+        {
+            try
+            {
+                string overrideDirectory = Environment.GetEnvironmentVariable("ASR_PROFILE_DIR");
+                if (!string.IsNullOrEmpty(overrideDirectory)) return overrideDirectory;
+
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (string.IsNullOrEmpty(local)) local = Environment.CurrentDirectory;
+                return Path.Combine(local, "Sawbe.com", "AirportSurvilianceRadarProfile");
+            }
+            catch
+            {
+                return PluginDirectory();
+            }
+        }
+
+        /// <summary>The old settings.json next to the DLL, copied to the new profile once if present.</summary>
+        internal static void MigrateLegacySettings()
+        {
+            try
+            {
+                string current = SettingFile.PathFor(ProfileDirectory());
+                string old = SettingFile.PathFor(PluginDirectory());
+                if (string.Equals(current, old, StringComparison.OrdinalIgnoreCase)) return;
+                if (File.Exists(current) || !File.Exists(old)) return;
+
+                string directory = Path.GetDirectoryName(current);
+                if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
+                    Directory.CreateDirectory(directory);
+                File.Copy(old, current);
+            }
+            catch
+            {
+            }
+        }
         // ------------------------------------------------------------------ RadarSwitcher
 
         private static Type switcherApi;
@@ -613,8 +657,9 @@ namespace Asr
         /// </summary>
         internal static Dictionary<string, string> LoadSettings()
         {
+            MigrateLegacySettings();
             Dictionary<string, string> values =
-                SettingFile.Load(SettingFile.PathFor(PluginDirectory()), SettingsSection);
+                SettingFile.Load(SettingFile.PathFor(ProfileDirectory()), SettingsSection);
 
             if (values.Count > 0) return values;
 
@@ -648,7 +693,7 @@ namespace Asr
         {
             try
             {
-                SettingFile.Save(SettingFile.PathFor(PluginDirectory()), SettingsSection, values);
+                SettingFile.Save(SettingFile.PathFor(ProfileDirectory()), SettingsSection, values);
                 return true;
             }
             catch (Exception ex)
@@ -746,11 +791,12 @@ namespace Asr
             Text = AsrPlugin.PluginCode.ToUpperInvariant();
 
             // Opens at 360x220 - a chart glanced at rather than studied - and can be dragged from 200x80
-            // up. The window size is deliberately not one of the settings: it is never saved, so every
-            // start begins at 360x220 and the size you drag it to lasts for the session only.
+            // up. The position and size are written to settings.json when vatSys itself is closed and
+            // applied the next time the window opens.
 
             MinimumSize = new Size(200, 80);
             Size = new Size(360, 220);
+            ApplySavedWindowBounds();
             HideOnClose = true;
 
             // vatSys' BaseForm paints its own title bar, so the buttons are asked for through its own
@@ -804,8 +850,11 @@ namespace Asr
                 StartOrStopAlwaysOnTop();
             };
 
+            Application.ApplicationExit += OnApplicationExit;
+
             FormClosed += delegate
             {
+                Application.ApplicationExit -= OnApplicationExit;
                 trafficTimer.Stop();
                 trafficTimer.Dispose();
 
@@ -1119,7 +1168,7 @@ namespace Asr
                 parallelItem.DropDownItems.Add(direction);
             }
 
-            trafficItem = new ToolStripMenuItem("Traffic");
+            trafficItem = new ToolStripMenuItem("Air");
             trafficItem.CheckOnClick = false;
             trafficItem.Click += delegate { ToggleTraffic(); };
 
@@ -1663,7 +1712,7 @@ namespace Asr
         }
 
         /// <summary>
-        /// Back to the profile: both sections of settings.json next to the plug-in are read again - the colours
+        /// Back to the profile: both sections of settings.json in the profile folder are read again - the colours
         /// from "colours", everything else from "settings" - exactly as a start would. Nothing is written.
         /// </summary>
         private void ResetToProfile()
@@ -1713,6 +1762,7 @@ namespace Asr
         {
             try
             {
+                AsrPlugin.MigrateLegacySettings();
                 Dictionary<string, string> saved = SettingFile.Load(ColoursPath(), "colours");
 
                 if (saved.Count == 0)
@@ -1749,7 +1799,7 @@ namespace Asr
 
         private static string ColoursPath()
         {
-            return SettingFile.PathFor(AsrPlugin.PluginDirectory());
+            return SettingFile.PathFor(AsrPlugin.ProfileDirectory());
         }
 
         /// <summary>Ground traffic on or off.</summary>
@@ -2393,6 +2443,80 @@ namespace Asr
 
         // ------------------------------------------------------------------ data
 
+        /// <summary>
+        /// Restores the normal position and size saved when vatSys was last closed. Sizes below the
+        /// window's minimum, and positions entirely off the virtual screen, are ignored.
+        /// </summary>
+        private void ApplySavedWindowBounds()
+        {
+            try
+            {
+                Dictionary<string, string> saved = AsrPlugin.LoadSettings();
+                string xText, yText, wText, hText;
+                if (!saved.TryGetValue("windowx", out xText)
+                    || !saved.TryGetValue("windowy", out yText)
+                    || !saved.TryGetValue("windoww", out wText)
+                    || !saved.TryGetValue("windowh", out hText)) return;
+
+                int x, y, w, h;
+                if (!int.TryParse(xText, NumberStyles.Integer, CultureInfo.InvariantCulture, out x)
+                    || !int.TryParse(yText, NumberStyles.Integer, CultureInfo.InvariantCulture, out y)
+                    || !int.TryParse(wText, NumberStyles.Integer, CultureInfo.InvariantCulture, out w)
+                    || !int.TryParse(hText, NumberStyles.Integer, CultureInfo.InvariantCulture, out h)) return;
+
+                if (w < MinimumSize.Width || h < MinimumSize.Height) return;
+
+                Rectangle screen = SystemInformation.VirtualScreen;
+                if (w > screen.Width) w = screen.Width;
+                if (h > screen.Height) h = screen.Height;
+                if (x + w < screen.Left + 80) x = screen.Left;
+                if (y + h < screen.Top + 40) y = screen.Top;
+                if (x > screen.Right - 80) x = screen.Right - 80;
+                if (y > screen.Bottom - 40) y = screen.Bottom - 40;
+
+                Bounds = new Rectangle(x, y, w, h);
+                StartPosition = FormStartPosition.Manual;
+            }
+            catch
+            {
+            }
+        }
+
+        /// <summary>Writes the normal window position/size into settings.json when vatSys closes.</summary>
+        private void SaveWindowBounds()
+        {
+            try
+            {
+                Rectangle bounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                if (bounds.Width < MinimumSize.Width || bounds.Height < MinimumSize.Height) return;
+
+                Dictionary<string, string> values = AsrPlugin.LoadSettings();
+                values["windowx"] = bounds.X.ToString(CultureInfo.InvariantCulture);
+                values["windowy"] = bounds.Y.ToString(CultureInfo.InvariantCulture);
+                values["windoww"] = bounds.Width.ToString(CultureInfo.InvariantCulture);
+                values["windowh"] = bounds.Height.ToString(CultureInfo.InvariantCulture);
+                AsrPlugin.SaveSettings(values);
+            }
+            catch
+            {
+            }
+        }
+
+        /// <summary>
+        /// vatSys sets BaseForm.AppClosing before it closes every window. That is the shutdown event
+        /// this plug-in listens to; closing the chart normally (HideOnClose) does not save anything.
+        /// </summary>
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (BaseForm.AppClosing) SaveWindowBounds();
+            base.OnFormClosing(e);
+        }
+
+        private void OnApplicationExit(object sender, EventArgs e)
+        {
+            if (BaseForm.AppClosing && !IsDisposed) SaveWindowBounds();
+        }
+
         private void LoadData()
         {
             try
@@ -2456,10 +2580,10 @@ namespace Asr
             diagram.RotationDegrees = 0.0;
             // Every kind starts with every label cell showing; the per-kind switches are there to trim
             // that down, not to impose a default subset.
-            diagram.SetKindFieldMask(RunwayDiagram.TrafficKind.Departure, "1111111");
-            diagram.SetKindFieldMask(RunwayDiagram.TrafficKind.Arrival, "1111111");
-            diagram.SetKindFieldMask(RunwayDiagram.TrafficKind.Local, "1111111");
-            diagram.SetKindFieldMask(RunwayDiagram.TrafficKind.Other, "1111111");
+            diagram.SetKindFieldMask(RunwayDiagram.TrafficKind.Departure, "11111111");
+            diagram.SetKindFieldMask(RunwayDiagram.TrafficKind.Arrival, "11111111");
+            diagram.SetKindFieldMask(RunwayDiagram.TrafficKind.Local, "11111111");
+            diagram.SetKindFieldMask(RunwayDiagram.TrafficKind.Other, "11111111");
 
             diagram.ShowTraffic = true;
             diagram.ShowGround = false;
@@ -2533,6 +2657,12 @@ namespace Asr
 
             values["hideabove"] = diagram.HideAboveFt.ToString("0", CultureInfo.InvariantCulture);
             values["hidebelow"] = diagram.HideBelowFt.ToString("0", CultureInfo.InvariantCulture);
+
+            Rectangle savedBounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+            values["windowx"] = savedBounds.X.ToString(CultureInfo.InvariantCulture);
+            values["windowy"] = savedBounds.Y.ToString(CultureInfo.InvariantCulture);
+            values["windoww"] = savedBounds.Width.ToString(CultureInfo.InvariantCulture);
+            values["windowh"] = savedBounds.Height.ToString(CultureInfo.InvariantCulture);
 
             bool saved = AsrPlugin.SaveSettings(values);
 

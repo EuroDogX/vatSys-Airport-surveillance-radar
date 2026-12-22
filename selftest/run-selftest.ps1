@@ -193,6 +193,8 @@ Write-Host "previews: $(if ($Previews) { $previewDir } else { 'off' })"
 Write-Host ''
 
 Push-Location $runBin
+$previousProfile = $env:ASR_PROFILE_DIR
+$env:ASR_PROFILE_DIR = Join-Path $RunDir 'profile'
 try {
     if ($Previews) {
         if ($airspace) { & $testExe $airspace.FullName $previewDir '--previews' }
@@ -203,6 +205,7 @@ try {
     }
     $testExit = $LASTEXITCODE
 } finally {
+    $env:ASR_PROFILE_DIR = $previousProfile
     Pop-Location
 }
 

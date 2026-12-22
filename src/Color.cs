@@ -286,7 +286,7 @@ namespace Asr
     /// </summary>
     internal static class SettingFile
     {
-        /// <summary>The one file every setting lives in, next to the DLL.</summary>
+        /// <summary>The one file every setting lives in, in the profile folder.</summary>
         internal static string PathFor(string directory)
         {
             return Path.Combine(directory ?? ".", "settings.json");

@@ -170,10 +170,11 @@ namespace Asr
             Wake = 3,
             Altitude = 4,
             Speed = 5,
-            Distance = 6
+            Distance = 6,
+            Remark = 7
         }
 
-        private const int LabelFieldCount = 7;
+        private const int LabelFieldCount = 8;
 
         /// <summary>
         /// The four kinds of flight the label switches tell apart: one that left this airport, one
@@ -472,7 +473,8 @@ namespace Asr
                 case LabelField.Wake: return "Wake category";
                 case LabelField.Altitude: return "Altitude";
                 case LabelField.Speed: return "Speed";
-                default: return "Distance";
+                case LabelField.Distance: return "Distance";
+                default: return "Remark";
             }
         }
 
@@ -513,7 +515,7 @@ namespace Asr
             return fields;
         }
 
-        /// <summary>A compact "1111111" of the fields one kind shows, for the settings file.</summary>
+        /// <summary>A compact "11111111" of the fields one kind shows, for the settings file.</summary>
         internal string KindFieldMask(TrafficKind kind)
         {
             bool[] fields = kindFields[KindIndex(kind)];
@@ -1849,6 +1851,14 @@ namespace Asr
                 }
             }
 
+            // A middle click while a vatSys label move is in progress cancels it: the preview
+            // disappears and the label keeps its original position.
+            if (e.Button == MouseButtons.Middle && movingLabel)
+            {
+                CancelLabelMove();
+                return;
+            }
+
             // A middle click on the beam acknowledges a transfer: the flight stops flashing and is drawn
             // at full strength again. On the altitude or speed cell it flips that one aircraft's unit
             // instead (altitude m/ft, speed km/h/kt), leaving the window setting alone.
@@ -1951,6 +1961,19 @@ namespace Asr
             movingLabelTarget = null;
             movingLabelKey = null;
             swallowContextMenu = true;
+            ContextMenuStrip = savedLabelMenu;
+            savedLabelMenu = null;
+            Cursor.Current = Cursors.Default;
+            Cursor = Cursors.Default;
+            Invalidate();
+        }
+
+        /// <summary>Cancels a label move without changing its saved direction or leader length.</summary>
+        private void CancelLabelMove()
+        {
+            movingLabel = false;
+            movingLabelTarget = null;
+            movingLabelKey = null;
             ContextMenuStrip = savedLabelMenu;
             savedLabelMenu = null;
             Cursor.Current = Cursors.Default;
